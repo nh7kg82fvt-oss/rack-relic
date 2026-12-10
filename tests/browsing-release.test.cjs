@@ -16,3 +16,19 @@ test('fictional stock is labelled, described and cannot become a community selle
 test('seller help matches the six-photo account draft flow and preserves device-only limits',()=>{
  const guide=read('policies/seller-guide.html');assert.match(guide,/up to six photos/);assert.match(guide,/Save private account draft/);assert.match(guide,/Device-only drafts keep one cover photo/);assert.doesNotMatch(guide,/current local draft holds one photo/);
 });
+test('public fee disclosures distinguish the buyer marketplace fee from Stripe seller costs',()=>{
+ const home=read('index.html'),guide=read('policies/seller-guide.html'),support=read('policies/support.html'),widget=read('help-widget.js');
+ for(const surface of [home,guide,support,widget]){
+  assert.match(surface,/marketplace fee(?: of|\.<\/strong> When checkout opens, the fee is) 5% of the order’s item subtotal plus \$1\.00 once per order/);
+  assert.match(surface,/Stripe charges sellers any applicable card processing and payout fees under their Stripe terms/);
+  assert.doesNotMatch(surface,/\$0\.50|\$1\.75|\$26\.75|payment-processing and handling costs|two business days after delivery/i);
+ }
+ assert.match(home,/On a \$25 item, the buyer fee is \$2\.25/);
+ assert.match(guide,/The buyer pays \$27\.25 before shipping and tax/);
+ assert.match(guide,/<meta name="description" content="[^"]+5% \+ \$1\.00 buyer fee/);
+ assert.match(home,/The planned buyer marketplace fee \(5% of the item subtotal plus \$1\.00 once per order\) and applicable tax are not included/);
+ assert.match(home,/Estimate only\. Orders and payments are not enabled/);
+ assert.match(guide,/Checkout and payouts are not open yet/);
+ assert.match(support,/Purchases, payment processing and payouts are not enabled/);
+ assert.match(widget,/Checkout, payments and payouts are not available yet/);
+});

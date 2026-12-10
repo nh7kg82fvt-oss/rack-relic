@@ -16,7 +16,7 @@ Rack Relic is a fashion resale marketplace preview at https://www.rackrelic.com/
 
 1. Homepage Open Graph and Organization/WebSite JSON-LD are included. The static marketplace guide has its own canonical and AboutPage data. Preserve route-specific metadata; do not assign the homepage canonical to every SPA route.
 2. The crawlable /marketplace-guide.html explains the marketplace and actual preview status with distinct static content. Update availability only after launch acceptance.
-3. The existing seller guide confirms the planned buyer fee is 5% of the item subtotal + $0.50 per order, with shipping and tax separate. It is now in the sitemap with preview status preserved. No seller processing cost or refund rule was added or inferred.
+3. The seller guide states the planned buyer marketplace fee is 5% of the item subtotal plus $1.00 once per order, with shipping and tax separate. Stripe’s applicable card processing and payout fees are separate seller costs under the planned payment setup. The guide remains in the sitemap and checkout stays in preview. No refund terms or payout timing are promised.
 4. After launch acceptance, publish accurate seller steps, supported categories, delivery/returns policies and trust information. Include Product/Offer markup only for real available listings.
 5. Verify ownership in Google Search Console and Bing Webmaster Tools and submit this sitemap in those dashboards. A sitemap file is not a submission or proof of indexing.
 6. Build consistent, verified brand profiles and earn genuine customer reviews and independent coverage. Do not fabricate endorsements or recommendations.
