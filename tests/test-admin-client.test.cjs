@@ -151,3 +151,38 @@ test('Command-only email setup link and GitHub/Resend cards remain explicitly un
  assert.ok(x.calls.every(c=>c.options.method==='GET'&&c.url.startsWith('/api/command-center?')));
  x.get('logout').fire();assert.equal(x.get('sources').children.length,0);x.client.destroy();
 });
+
+test('Rack Command rehearsal pairs a payment, sample shipment, refund and hold on the same test order',async()=>{
+ const x=setup({cookieMode:true,onOverview:async(n,valid)=>{
+  const d=valid();d.orders[0].refundState='refunded';
+  d.orders[0].shipping={status:'DELIVERED',observedAt:d.observedAt,trackingNumber:'MUST_NOT_RENDER',toAddress:'MUST_NOT_RENDER'};
+  return Response.json(d,{headers:{'X-Rack-Command-Session':O}});
+ }});await tick();
+ const view=textOf(x.get('overview')),row=textOf(x.get('order-'+O));
+ assert.match(view,/One-order launch rehearsal/);
+ assert.match(view,/A saved sample delivery does not clear a hold/);
+ for(const s of ['Practice payment recorded','Sample delivery recorded','Full refund recorded','Seller money stays on hold'])assert.ok(row.includes(s),s);
+ assert.doesNotMatch(view,/MUST_NOT_RENDER/);
+ assert.ok(x.all().some(n=>n.tag==='a'&&n.href==='/api/test-owner-alert'&&n.textContent==='Review urgent alert setup'));
+ assert.equal(x.calls.some(c=>c.url.includes('/api/test-owner-alert')),false);
+ assert.ok(x.calls.every(c=>c.options.method==='GET'&&c.url.startsWith('/api/command-center?')));
+ x.events.blur();assert.equal(x.get('overview').children.length,0);x.client.destroy();
+});
+
+test('order shipping distinguishes old projection, no sample, and conflicting sample evidence',async()=>{
+ for(const [shipping,expected] of [[undefined,'Shipping: not connected to this order view yet'],[null,'Shipping: no sample tracking saved'],['REVIEW','Conflicting sample evidence — check manually']]){
+  const x=setup({cookieMode:true,onOverview:async(n,valid)=>{
+   const d=valid();if(shipping!==undefined)d.orders[0].shipping=shipping===null?null:{status:shipping,observedAt:d.observedAt};
+   return Response.json(d,{headers:{'X-Rack-Command-Session':O}});
+  }});await tick();const row=textOf(x.get('order-'+O));assert.ok(row.includes(expected),row);assert.doesNotMatch(row,/Sample delivery recorded/);x.client.destroy();
+ }
+});
+
+test('unknown sample status is not promoted into a delivered or payable order',async()=>{
+ const x=setup({cookieMode:true,onOverview:async(n,valid)=>{
+  const d=valid();d.orders[0].shipping={status:'RELEASED',observedAt:d.observedAt};return Response.json(d,{headers:{'X-Rack-Command-Session':O}});
+ }});await tick();
+ assert.equal(x.get('overview').hidden,true);
+ assert.match(x.get('notice').textContent,/current status of Stripe and shipping is unknown/);
+ assert.equal(x.get('orders').children.length,0);x.client.destroy();
+});

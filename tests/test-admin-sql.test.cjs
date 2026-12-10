@@ -15,7 +15,7 @@ async function paid(n=0,paidFlag=true){const seller=n?id(1000+n):S,order=n?id(20
  await rpc('rr_test_attach_checkout',[order,'cs_test_admin'+n,snapshot,'taxcalc_admin'+n,'a'.repeat(64),'b'.repeat(32),new Date(Date.now()+3600000).toISOString()]);await rpc('rr_test_process_payment_event',['evt_adminPaid'+n,'a'.repeat(64),'checkout.session.completed',order,'cs_test_admin'+n,3100,'usd',paidFlag,'pi_admin'+n]);
 }
 async function notice(n=0){const now=Math.floor(Date.now()/1000)-5;return rpc('rr_test_process_risk_notice',['evt_adminCase'+n,'b'.repeat(64),'charge.dispute.created','du_admin'+n,'ch_admin','pi_admin0',3100,'usd','needs_response',now+86400,now]);}
-before(async()=>{db=new PGlite();await db.exec('create role anon;create role authenticated;create role service_role;');for(const name of migrations)await db.exec(fs.readFileSync('supabase/test/'+name+'.sql','utf8'));});after(async()=>db?.close());
+before(async()=>{db=new PGlite();await db.exec('create role anon;create role authenticated;create role service_role;');for(const name of migrations)await db.exec(fs.readFileSync('supabase/test/'+name+'.sql','utf8'));await db.exec(fs.readFileSync('supabase/proposals/command_overview_sample_tracking.sql','utf8'));});after(async()=>db?.close());
 beforeEach(async()=>{await db.exec('truncate rr_sandbox.catalog cascade;truncate rr_sandbox.seller_accounts cascade;');await paid();});
 test('admin RPC returns minimal actual counts, saved observations and opaque references without private provider objects',async()=>{
  await notice();const result=await rpc('rr_test_admin_overview',[S,S]);assert.equal(result.counts.orders,1);assert.equal(result.counts.paidOrders,1);assert.equal(result.counts.heldOrders,1);assert.equal(result.counts.sellers,1);assert.equal(result.counts.openCases,1);assert.equal(result.counts.alertDeliveryGaps,1);assert.equal(result.orders[0].orderRef,O);assert.match(result.cases[0].caseRef,/^case_[a-f0-9]{32}$/);assert.equal(result.sources.shippingObservedAt,null);assert.ok(Date.parse(result.sources.stripeObservedAt)<=Date.parse(result.observedAt)+30);assert.equal(sanitizeAdminSnapshot(result).cases.length,1);
@@ -42,3 +42,22 @@ test('urgent older cases stay visible ahead of newer closed cases in a truncated
 test('service-role overview requires the configured owner and authenticated actor to agree',async()=>{for(const args of [[S,B],[null,S],[S,null]])await assert.rejects(rpc('rr_test_admin_overview',args),/test owner/);assert.equal((await rpc('rr_test_admin_overview',[S,S])).counts.orders,1);});
 
 test('an actual unpaid Checkout completion stays pending and held in the read-only owner snapshot',async()=>{await paid(1,false);const pending=id(2001);assert.equal((await db.query('select state from rr_sandbox.orders where id=$1',[pending])).rows[0].state,'payment_pending');const result=await rpc('rr_test_admin_overview',[S,S]),view=sanitizeAdminSnapshot(result);assert.equal(view.counts.orders,2);assert.equal(view.counts.paidOrders,1);assert.equal(view.counts.heldOrders,2);assert.equal(view.orders.find(o=>o.orderRef===pending).state,'payment_pending');assert.equal(view.orders.find(o=>o.orderRef===pending).holdRequired,true);assert.equal((await db.query('select count(*)::int n from rr_sandbox.ledger_entries where order_id=$1',[pending])).rows[0].n,0);assert.equal((await db.query('select count(*)::int n from rr_sandbox.jobs where order_id=$1',[pending])).rows[0].n,0);});
+
+test('sample shipment evidence is joined only to the exact order and carries no private tracking payload',async()=>{
+ await paid(1,false);const other=id(2001);
+ const track=(order,status,snapshot)=>db.query("insert into rr_sandbox.tracking_current(order_id,snapshot,provider_status,last_checked) values($1,$2,$3,clock_timestamp())",[order,snapshot,status]);
+ await track(O,'DELIVERED',{test:true,orderId:O,status:'DELIVERED',source:'shippo_transaction',transactionId:'FAKE_PRIVATE_LABEL',trackingNumber:'FAKE_PRIVATE_NUMBER'});
+ const ok=await rpc('rr_test_admin_overview',[S,S]);
+ assert.equal(ok.orders.find(o=>o.orderRef===other).shipping,null);
+ assert.equal(ok.orders.find(o=>o.orderRef===O).shipping.status,'DELIVERED');
+ assert.deepEqual(Object.keys(ok.orders.find(o=>o.orderRef===O).shipping).sort(),['observedAt','status']);
+ assert.equal(ok.orders.find(o=>o.orderRef===O).holdRequired,true);
+ assert.equal(ok.releaseEnabled,false);
+ assert.doesNotMatch(JSON.stringify(ok),/FAKE_PRIVATE/);
+ await track(other,'DELIVERED',{test:true,orderId:O,status:'DELIVERED',source:'shippo_transaction'});
+ const bad=await rpc('rr_test_admin_overview',[S,S]);
+ assert.equal(bad.orders.find(o=>o.orderRef===other).shipping.status,'REVIEW');
+ assert.equal(bad.orders.find(o=>o.orderRef===O).shipping.status,'DELIVERED');
+ await db.query("update rr_sandbox.tracking_current set needs_review=true where order_id=$1",[O]);
+ assert.equal((await rpc('rr_test_admin_overview',[S,S])).orders.find(o=>o.orderRef===O).shipping.status,'REVIEW');
+});
