@@ -32,3 +32,13 @@ test('public fee disclosures distinguish the buyer marketplace fee from Stripe s
  assert.match(support,/Purchases, payment processing and payouts are not enabled/);
  assert.match(widget,/Checkout, payments and payouts are not available yet/);
 });
+test('seller draft shipping guidance does not require packing or weighing before saving',()=>{
+ const guide=read('policies/seller-guide.html');
+ const step=guide.match(/<strong>4\. Plan your shipping<\/strong><span>([^<]+)<\/span>/)?.[1]||'';
+ assert.match(step,/Pick a mailer or box that fits your item/);
+ assert.match(step,/No need to pack it before saving a draft/);
+ assert.match(step,/Check your carrier’s package limits before shipping/);
+ assert.match(step,/keep your return address private/);
+ assert.doesNotMatch(step,/weigh|measure/i);
+ assert.match(guide,/Checkout and payouts are not open yet/);
+});
