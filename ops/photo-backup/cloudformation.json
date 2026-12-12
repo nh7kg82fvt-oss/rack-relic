@@ -1,0 +1,1565 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Rack Relic isolated private photo-backup infrastructure. Review packet only: schedules disabled; synthetic mode only; production restoration and source credential issuance are absent.",
+  "Metadata": {
+    "ReviewStatus": "LOCAL_DRAFT_NOT_DEPLOYED",
+    "Scope": "New independent AWS archive account only. The Supabase source project, source-role issuer, production app, payment settings and all existing accounts remain outside this stack.",
+    "RetentionWarning": "S3 Object Lock COMPLIANCE is the non-bypassable retained-object protection. CloudFormation Retain only prevents stack cleanup and is not immutability. Cleanup defaults off, so archive storage accumulates until separately reviewed lifecycle activation.",
+    "RuntimeContract": {
+      "Handlers": [
+        "ops/photo-backup/worker.handler",
+        "ops/photo-backup/monitor.handler"
+      ],
+      "DynamoDBPrimaryKey": "pk (String), no sort key; run keys RUN#YYYY-MM-DD; separate STATUS#synthetic and STATUS#acceptance. Monitor reads only these two status keys. Synthetic success cannot satisfy acceptance freshness.",
+      "ObjectPrefixes": [
+        "snapshots/",
+        "receipts/"
+      ],
+      "PutObjectRequiredHeaders": {
+        "If-None-Match": "*",
+        "x-amz-object-lock-mode": "COMPLIANCE",
+        "x-amz-object-lock-retain-until-date": "now plus 8 days and a 5-minute clock/dispatch margin; must remain within the 7-to-9-day policy bounds",
+        "x-amz-server-side-encryption": "AES256"
+      },
+      "Metrics": {
+        "Namespace": "RackRelic/PhotoBackup",
+        "Failure": "BackupFailure",
+        "VerifiedSuccess": "VerifiedBackupSuccess",
+        "Staleness": "LastVerifiedBackupAgeSeconds",
+        "Dimensions": [
+          "ArchiveBucket",
+          "BackupMode"
+        ]
+      },
+      "SafetyBounds": {
+        "objects": 500,
+        "totalBytes": 268435456,
+        "perImageBytes": 2097152,
+        "runDeadlineMs": 60000
+      },
+      "SourceAccess": "No source role or token is issued or renewed by this template. A pre-existing, narrowly scoped read-only source secret and reviewed issuer are separate prerequisites.",
+      "Secrets": "Only existing Secrets Manager ARNs are parameters; no secret values in the template. The source and HMAC secrets must be separate resources in the expected AWS account/region.",
+      "AlertDelivery": "CloudWatch states only. No SNS, SES, email, webhooks or other outbound message recipient is provisioned.",
+      "IdentityPins": "CloudFormation passes the exact dedicated WorkerRole ARN. Operator must independently review and supply its immutable RoleId plus resolved archive-policy SHA-256. Empty values intentionally block execution.",
+      "ScheduledEvent": {
+        "version": 1,
+        "scheduledTime": "<aws.scheduler.scheduled-time>"
+      }
+    },
+    "OfficialReferences": [
+      "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html",
+      "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html",
+      "https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html",
+      "https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html",
+      "https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/rules-section-structure.html",
+      "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-scheduler-schedule.html",
+      "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-lambda-function.html",
+      "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-cloudwatch-alarm.html"
+    ]
+  },
+  "Parameters": {
+    "ExpectedAccountId": {
+      "Type": "String",
+      "AllowedPattern": "^[0-9]{12}$",
+      "Description": "Required reviewed independent archive AWS account. This must match the account where this stack is deployed."
+    },
+    "ExpectedRegion": {
+      "Type": "String",
+      "Default": "us-west-2",
+      "AllowedValues": [
+        "us-west-2"
+      ],
+      "Description": "This reviewed cost/architecture packet is scoped to Oregon (us-west-2)."
+    },
+    "ArtifactBucket": {
+      "Type": "String",
+      "MinLength": 3,
+      "MaxLength": 63,
+      "AllowedPattern": "^[a-z0-9][a-z0-9.-]+[a-z0-9]$",
+      "Description": "Existing private package bucket in the same AWS region; no package is uploaded by this template."
+    },
+    "ArtifactKey": {
+      "Type": "String",
+      "MinLength": 1,
+      "MaxLength": 1024,
+      "AllowedPattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$",
+      "Description": "Reviewed deployment ZIP key containing worker.js, monitor.js and required modules."
+    },
+    "ArtifactObjectVersion": {
+      "Type": "String",
+      "Default": "",
+      "Description": "Recommended immutable version ID of the reviewed deployment ZIP; leave empty only for a separately verified content-addressed key."
+    },
+    "HmacSecretArn": {
+      "Type": "String",
+      "AllowedPattern": "^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$",
+      "Description": "Existing independent 32-byte manifest HMAC secret ARN. The template does not create, expose or rotate the key."
+    },
+    "SourceSecretArn": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$",
+      "Description": "Optional existing read-only source credential secret ARN. Empty for synthetic acceptance; this stack cannot mint/renew source credentials."
+    },
+    "EnableDailySchedule": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "false",
+        "true"
+      ],
+      "Description": "Default false. Enabling later runs synthetic acceptance only; it cannot open production-source or restore access."
+    },
+    "EnableMonitorSchedule": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "false",
+        "true"
+      ],
+      "Description": "Default false. Enable only after the target account, deployment package and observable acceptance runs have been reviewed."
+    },
+    "EnableCloudWatchAlarms": {
+      "Type": "String",
+      "Default": "true",
+      "AllowedValues": [
+        "false",
+        "true"
+      ],
+      "Description": "Creates passive CloudWatch alarm states with no notification or action destinations. Standard alarm charges may apply."
+    },
+    "EnableLifecycleCleanup": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "false",
+        "true"
+      ],
+      "Description": "Default false. Review matched SQL/photo recovery sets before enabling 9-day current expiration and later noncurrent-version removal."
+    },
+    "EnableJobTablePitr": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "false",
+        "true"
+      ],
+      "Description": "Optional DynamoDB point-in-time recovery; default false avoids its extra storage charge. Durable on-demand job records remain enabled."
+    },
+    "ApprovedBucketPolicySha256": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^[0-9a-f]{64}$",
+      "Description": "SHA-256 of the reviewed resolved actual bucket policy using the supplied policySha256 canonicalizer. Empty default keeps archive execution blocked until independently reviewed."
+    },
+    "ExpectedWorkerRoleId": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^AROA[A-Z0-9]{12,32}$",
+      "Description": "Independently reviewed immutable WorkerRole ID from read-only post-create inspection. Empty default blocks archive execution."
+    },
+    "ResourceNamePrefix": {
+      "Type": "String",
+      "Default": "rr-photo-backup",
+      "MinLength": 3,
+      "MaxLength": 32,
+      "AllowedPattern": "^[a-z][a-z0-9-]*[a-z0-9]$",
+      "Description": "Unique reviewed resource-name prefix; bounded so Lambda and Scheduler names stay within provider limits."
+    }
+  },
+  "Rules": {
+    "ExpectedDeploymentAccount": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "ExpectedAccountId"
+              },
+              {
+                "Ref": "AWS::AccountId"
+              }
+            ]
+          },
+          "AssertDescription": "Deploy only to the separately reviewed archive AWS account."
+        }
+      ]
+    },
+    "ExpectedDeploymentRegion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "ExpectedRegion"
+              },
+              {
+                "Ref": "AWS::Region"
+              }
+            ]
+          },
+          "AssertDescription": "Deploy only to the reviewed AWS region."
+        }
+      ]
+    },
+    "SeparateSecretResources": {
+      "RuleCondition": {
+        "Fn::Not": [
+          {
+            "Fn::Equals": [
+              {
+                "Ref": "SourceSecretArn"
+              },
+              ""
+            ]
+          }
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "SourceSecretArn"
+                  },
+                  {
+                    "Ref": "HmacSecretArn"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Source credentials and the independently protected manifest HMAC key must use separate secrets."
+        }
+      ]
+    },
+    "MonitorRequiredWithDailySchedule": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "EnableDailySchedule"
+          },
+          "true"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "EnableMonitorSchedule"
+              },
+              "true"
+            ]
+          },
+          "AssertDescription": "Daily backups require the independent staleness monitor."
+        },
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "EnableCloudWatchAlarms"
+              },
+              "true"
+            ]
+          },
+          "AssertDescription": "Daily backups require visible failure/staleness alarm states."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "ApprovedBucketPolicySha256"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Daily execution requires the independently approved archive bucket policy digest."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "ExpectedWorkerRoleId"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Daily execution requires the independently reviewed dedicated worker role ID."
+        }
+      ]
+    }
+  },
+  "Conditions": {
+    "HasArtifactVersion": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "ArtifactObjectVersion"
+            },
+            ""
+          ]
+        }
+      ]
+    },
+    "HasSourceSecret": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "SourceSecretArn"
+            },
+            ""
+          ]
+        }
+      ]
+    },
+    "DailyScheduleEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableDailySchedule"
+        },
+        "true"
+      ]
+    },
+    "MonitorScheduleEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableMonitorSchedule"
+        },
+        "true"
+      ]
+    },
+    "AlarmsEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableCloudWatchAlarms"
+        },
+        "true"
+      ]
+    },
+    "CleanupEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableLifecycleCleanup"
+        },
+        "true"
+      ]
+    },
+    "JobTablePitrEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableJobTablePitr"
+        },
+        "true"
+      ]
+    }
+  },
+  "Resources": {
+    "ArchiveBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "ObjectLockEnabled": true,
+        "ObjectLockConfiguration": {
+          "ObjectLockEnabled": "Enabled",
+          "Rule": {
+            "DefaultRetention": {
+              "Mode": "COMPLIANCE",
+              "Days": 8
+            }
+          }
+        },
+        "LifecycleConfiguration": {
+          "Fn::If": [
+            "CleanupEnabled",
+            {
+              "Rules": [
+                {
+                  "Id": "ReviewedPhotoRecoveryWindow",
+                  "Status": "Enabled",
+                  "Prefix": "snapshots/",
+                  "ExpirationInDays": 9,
+                  "NoncurrentVersionExpiration": {
+                    "NoncurrentDays": 1
+                  },
+                  "AbortIncompleteMultipartUpload": {
+                    "DaysAfterInitiation": 1
+                  }
+                }
+              ]
+            },
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "RackRelic"
+          },
+          {
+            "Key": "Purpose",
+            "Value": "IndependentPrivatePhotoArchive"
+          },
+          {
+            "Key": "AcceptanceState",
+            "Value": "synthetic-only"
+          }
+        ]
+      }
+    },
+    "ArchiveBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "ArchiveBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyNonTls",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "ArchiveBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${ArchiveBucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            },
+            {
+              "Sid": "RequireCreateOnlyWrites",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              },
+              "Condition": {
+                "Null": {
+                  "s3:if-none-match": "true"
+                }
+              }
+            },
+            {
+              "Sid": "RequireWildcardCreateCondition",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              },
+              "Condition": {
+                "StringNotEquals": {
+                  "s3:if-none-match": "*"
+                }
+              }
+            },
+            {
+              "Sid": "RequireComplianceMode",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": [
+                "s3:PutObject",
+                "s3:PutObjectRetention"
+              ],
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              },
+              "Condition": {
+                "StringNotEquals": {
+                  "s3:object-lock-mode": "COMPLIANCE"
+                }
+              }
+            },
+            {
+              "Sid": "RequireExplicitRetentionDate",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": [
+                "s3:PutObject",
+                "s3:PutObjectRetention"
+              ],
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              },
+              "Condition": {
+                "Null": {
+                  "s3:object-lock-retain-until-date": "true"
+                }
+              }
+            },
+            {
+              "Sid": "RequireAtLeastSevenRetentionDays",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": [
+                "s3:PutObject",
+                "s3:PutObjectRetention"
+              ],
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              },
+              "Condition": {
+                "NumericLessThan": {
+                  "s3:object-lock-remaining-retention-days": 7
+                }
+              }
+            },
+            {
+              "Sid": "BoundRetentionCost",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": [
+                "s3:PutObject",
+                "s3:PutObjectRetention"
+              ],
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              },
+              "Condition": {
+                "NumericGreaterThan": {
+                  "s3:object-lock-remaining-retention-days": 9
+                }
+              }
+            },
+            {
+              "Sid": "DenyCustomerSuppliedEncryptionKeys",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              },
+              "Condition": {
+                "Null": {
+                  "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+                }
+              }
+            },
+            {
+              "Sid": "RequireStandardStorageWhenSpecified",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              },
+              "Condition": {
+                "Null": {
+                  "s3:x-amz-storage-class": "false"
+                },
+                "StringNotEquals": {
+                  "s3:x-amz-storage-class": "STANDARD"
+                }
+              }
+            },
+            {
+              "Sid": "DenyArchiveObjectDeletion",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": [
+                "s3:DeleteObject",
+                "s3:DeleteObjectVersion"
+              ],
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              }
+            },
+            {
+              "Sid": "DenyNonS3EncryptionArchiveWrites",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ArchiveBucket.Arn}/*"
+              },
+              "Condition": {
+                "StringNotEquals": {
+                  "s3:x-amz-server-side-encryption": "AES256"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "JobTable": {
+      "Type": "AWS::DynamoDB::Table",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "pk",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "pk",
+            "KeyType": "HASH"
+          }
+        ],
+        "DeletionProtectionEnabled": true,
+        "SSESpecification": {
+          "SSEEnabled": true
+        },
+        "PointInTimeRecoverySpecification": {
+          "PointInTimeRecoveryEnabled": {
+            "Fn::If": [
+              "JobTablePitrEnabled",
+              true,
+              false
+            ]
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "RackRelic"
+          },
+          {
+            "Key": "Purpose",
+            "Value": "PhotoBackupJobRecords"
+          }
+        ]
+      }
+    },
+    "WorkerLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${ResourceNamePrefix}-photo-backup-worker"
+        },
+        "RetentionInDays": 30
+      }
+    },
+    "MonitorLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${ResourceNamePrefix}-photo-backup-monitor"
+        },
+        "RetentionInDays": 30
+      }
+    },
+    "WorkerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "WorkerLeastPrivilege",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "InspectPinnedArchive",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetBucketLocation",
+                    "s3:GetBucketVersioning",
+                    "s3:GetBucketObjectLockConfiguration",
+                    "s3:GetBucketPublicAccessBlock",
+                    "s3:GetBucketOwnershipControls",
+                    "s3:GetEncryptionConfiguration",
+                    "s3:GetBucketPolicyStatus",
+                    "s3:GetBucketPolicy",
+                    "s3:GetBucketAcl",
+                    "s3:GetLifecycleConfiguration"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "ArchiveBucket",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Sid": "ListOnlyArchivePrefixes",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:ListBucket",
+                    "s3:ListBucketVersions"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "ArchiveBucket",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "StringLike": {
+                      "s3:prefix": [
+                        "snapshots/*",
+                        "receipts/*"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "Sid": "ReadPinnedArchive",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:GetObjectVersion",
+                    "s3:GetObjectRetention"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${ArchiveBucket.Arn}/snapshots/*"
+                    },
+                    {
+                      "Fn::Sub": "${ArchiveBucket.Arn}/receipts/*"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "CreateOnlyRetainedArchive",
+                  "Effect": "Allow",
+                  "Action": "s3:PutObject",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${ArchiveBucket.Arn}/snapshots/*"
+                    },
+                    {
+                      "Fn::Sub": "${ArchiveBucket.Arn}/receipts/*"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "s3:if-none-match": "*",
+                      "s3:object-lock-mode": "COMPLIANCE"
+                    },
+                    "NumericGreaterThanEquals": {
+                      "s3:object-lock-remaining-retention-days": 7
+                    },
+                    "NumericLessThanEquals": {
+                      "s3:object-lock-remaining-retention-days": 9
+                    }
+                  }
+                },
+                {
+                  "Sid": "AuthorizeRetentionOnUpload",
+                  "Effect": "Allow",
+                  "Action": "s3:PutObjectRetention",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${ArchiveBucket.Arn}/snapshots/*"
+                    },
+                    {
+                      "Fn::Sub": "${ArchiveBucket.Arn}/receipts/*"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "s3:object-lock-mode": "COMPLIANCE"
+                    },
+                    "NumericGreaterThanEquals": {
+                      "s3:object-lock-remaining-retention-days": 7
+                    },
+                    "NumericLessThanEquals": {
+                      "s3:object-lock-remaining-retention-days": 9
+                    }
+                  }
+                },
+                {
+                  "Sid": "NoArchiveDestructionOrPolicyMutation",
+                  "Effect": "Deny",
+                  "Action": [
+                    "s3:DeleteObject",
+                    "s3:DeleteObjectVersion",
+                    "s3:DeleteBucket",
+                    "s3:BypassGovernanceRetention",
+                    "s3:PutBucketPolicy",
+                    "s3:DeleteBucketPolicy",
+                    "s3:PutBucketObjectLockConfiguration",
+                    "s3:PutBucketVersioning",
+                    "s3:PutLifecycleConfiguration",
+                    "s3:PutBucketPublicAccessBlock",
+                    "s3:PutBucketAcl",
+                    "s3:PutObjectAcl",
+                    "s3:PutObjectVersionAcl",
+                    "s3:PutObjectLegalHold",
+                    "s3:PutBucketOwnershipControls",
+                    "s3:PutEncryptionConfiguration"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "ArchiveBucket",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::Sub": "${ArchiveBucket.Arn}/*"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "DurableJobRecords",
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "JobTable",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Sid": "NoJobRecordDeletion",
+                  "Effect": "Deny",
+                  "Action": [
+                    "dynamodb:DeleteItem",
+                    "dynamodb:DeleteTable",
+                    "dynamodb:UpdateTable"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "JobTable",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Sid": "ReadIndependentManifestKey",
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": {
+                    "Ref": "HmacSecretArn"
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:ResourceAccount": {
+                        "Ref": "ExpectedAccountId"
+                      },
+                      "aws:RequestedRegion": {
+                        "Ref": "ExpectedRegion"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Fn::If": [
+                    "HasSourceSecret",
+                    {
+                      "Sid": "ReadExistingSourceCredentialOnly",
+                      "Effect": "Allow",
+                      "Action": "secretsmanager:GetSecretValue",
+                      "Resource": {
+                        "Ref": "SourceSecretArn"
+                      },
+                      "Condition": {
+                        "StringEquals": {
+                          "aws:ResourceAccount": {
+                            "Ref": "ExpectedAccountId"
+                          },
+                          "aws:RequestedRegion": {
+                            "Ref": "ExpectedRegion"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "WriteSanitizedWorkerLogs",
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "WorkerLogGroup",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Sid": "BackupMetricsOnly",
+                  "Effect": "Allow",
+                  "Action": "cloudwatch:PutMetricData",
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "cloudwatch:namespace": "RackRelic/PhotoBackup"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "MonitorRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "MonitorLeastPrivilege",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "ReadDurableStatusOnly",
+                  "Effect": "Allow",
+                  "Action": "dynamodb:GetItem",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "JobTable",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "ForAllValues:StringEquals": {
+                      "dynamodb:LeadingKeys": [
+                        "STATUS#synthetic",
+                        "STATUS#acceptance"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "Sid": "WriteSanitizedMonitorLogs",
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "MonitorLogGroup",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Sid": "BackupMetricsOnly",
+                  "Effect": "Allow",
+                  "Action": "cloudwatch:PutMetricData",
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "cloudwatch:namespace": "RackRelic/PhotoBackup"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "WorkerFunction": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": [
+        "ArchiveBucketPolicy",
+        "WorkerLogGroup"
+      ],
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${ResourceNamePrefix}-photo-backup-worker"
+        },
+        "Runtime": "nodejs22.x",
+        "Handler": "ops/photo-backup/worker.handler",
+        "Architectures": [
+          "arm64"
+        ],
+        "Role": {
+          "Fn::GetAtt": [
+            "WorkerRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          },
+          "S3ObjectVersion": {
+            "Fn::If": [
+              "HasArtifactVersion",
+              {
+                "Ref": "ArtifactObjectVersion"
+              },
+              {
+                "Ref": "AWS::NoValue"
+              }
+            ]
+          }
+        },
+        "Description": "Rack Relic worker; synthetic-only; no production restore access.",
+        "Timeout": 120,
+        "MemorySize": 512,
+        "ReservedConcurrentExecutions": 1,
+        "Environment": {
+          "Variables": {
+            "ARCHIVE_BUCKET": {
+              "Ref": "ArchiveBucket"
+            },
+            "JOB_TABLE": {
+              "Ref": "JobTable"
+            },
+            "EXPECTED_ACCOUNT_ID": {
+              "Ref": "ExpectedAccountId"
+            },
+            "EXPECTED_REGION": {
+              "Ref": "ExpectedRegion"
+            },
+            "WORKER_MODE": "synthetic",
+            "PRODUCTION_WRITES_ENABLED": "false",
+            "METRIC_NAMESPACE": "RackRelic/PhotoBackup",
+            "MAX_STALENESS_SECONDS": "108000",
+            "SOURCE_SECRET_ARN": {
+              "Ref": "SourceSecretArn"
+            },
+            "HMAC_SECRET_ARN": {
+              "Ref": "HmacSecretArn"
+            },
+            "RETENTION_DAYS": "8",
+            "MAX_OBJECTS": "500",
+            "MAX_TOTAL_BYTES": "268435456",
+            "MAX_IMAGE_BYTES": "2097152",
+            "RUN_DEADLINE_MS": "60000",
+            "APPROVED_BUCKET_POLICY_SHA256": {
+              "Ref": "ApprovedBucketPolicySha256"
+            },
+            "EXPECTED_WORKER_ROLE_ARN": {
+              "Fn::GetAtt": [
+                "WorkerRole",
+                "Arn"
+              ]
+            },
+            "EXPECTED_WORKER_ROLE_ID": {
+              "Ref": "ExpectedWorkerRoleId"
+            }
+          }
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "ApplicationLogLevel": "INFO",
+          "SystemLogLevel": "WARN"
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "RackRelic"
+          },
+          {
+            "Key": "AcceptanceState",
+            "Value": "synthetic-only"
+          }
+        ]
+      }
+    },
+    "WorkerInvokeConfig": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "WorkerFunction"
+        },
+        "Qualifier": "$LATEST",
+        "MaximumRetryAttempts": 0,
+        "MaximumEventAgeInSeconds": 300
+      }
+    },
+    "MonitorFunction": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": [
+        "ArchiveBucketPolicy",
+        "MonitorLogGroup"
+      ],
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${ResourceNamePrefix}-photo-backup-monitor"
+        },
+        "Runtime": "nodejs22.x",
+        "Handler": "ops/photo-backup/monitor.handler",
+        "Architectures": [
+          "arm64"
+        ],
+        "Role": {
+          "Fn::GetAtt": [
+            "MonitorRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          },
+          "S3ObjectVersion": {
+            "Fn::If": [
+              "HasArtifactVersion",
+              {
+                "Ref": "ArtifactObjectVersion"
+              },
+              {
+                "Ref": "AWS::NoValue"
+              }
+            ]
+          }
+        },
+        "Description": "Rack Relic monitor; synthetic-only; no production restore access.",
+        "Timeout": 30,
+        "MemorySize": 128,
+        "ReservedConcurrentExecutions": 1,
+        "Environment": {
+          "Variables": {
+            "ARCHIVE_BUCKET": {
+              "Ref": "ArchiveBucket"
+            },
+            "JOB_TABLE": {
+              "Ref": "JobTable"
+            },
+            "EXPECTED_ACCOUNT_ID": {
+              "Ref": "ExpectedAccountId"
+            },
+            "EXPECTED_REGION": {
+              "Ref": "ExpectedRegion"
+            },
+            "WORKER_MODE": "synthetic",
+            "PRODUCTION_WRITES_ENABLED": "false",
+            "METRIC_NAMESPACE": "RackRelic/PhotoBackup",
+            "MAX_STALENESS_SECONDS": "108000"
+          }
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "ApplicationLogLevel": "INFO",
+          "SystemLogLevel": "WARN"
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "RackRelic"
+          },
+          {
+            "Key": "AcceptanceState",
+            "Value": "synthetic-only"
+          }
+        ]
+      }
+    },
+    "MonitorInvokeConfig": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "MonitorFunction"
+        },
+        "Qualifier": "$LATEST",
+        "MaximumRetryAttempts": 0,
+        "MaximumEventAgeInSeconds": 300
+      }
+    },
+    "ScheduleGroup": {
+      "Type": "AWS::Scheduler::ScheduleGroup",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${ResourceNamePrefix}-photo-backup"
+        }
+      }
+    },
+    "SchedulerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "ExpectedAccountId"
+                  }
+                },
+                "ArnEquals": {
+                  "aws:SourceArn": {
+                    "Fn::GetAtt": [
+                      "ScheduleGroup",
+                      "Arn"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "InvokeOnlyBackupFunctions",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "lambda:InvokeFunction",
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "WorkerFunction",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::GetAtt": [
+                        "MonitorFunction",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "WorkerSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${ResourceNamePrefix}-photo-backup-worker"
+        },
+        "GroupName": {
+          "Ref": "ScheduleGroup"
+        },
+        "Description": "Disabled by default; daily synthetic photo backup.",
+        "ScheduleExpression": "cron(17 3 * * ? *)",
+        "ScheduleExpressionTimezone": "America/Los_Angeles",
+        "State": {
+          "Fn::If": [
+            "DailyScheduleEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "WorkerFunction",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "SchedulerRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"version\":1,\"scheduledTime\":\"<aws.scheduler.scheduled-time>\"}",
+          "RetryPolicy": {
+            "MaximumRetryAttempts": 0,
+            "MaximumEventAgeInSeconds": 300
+          }
+        }
+      }
+    },
+    "MonitorSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${ResourceNamePrefix}-photo-backup-monitor"
+        },
+        "GroupName": {
+          "Ref": "ScheduleGroup"
+        },
+        "Description": "Disabled by default; hourly independent durable-status monitor.",
+        "ScheduleExpression": "cron(43 * * * ? *)",
+        "ScheduleExpressionTimezone": "America/Los_Angeles",
+        "State": {
+          "Fn::If": [
+            "MonitorScheduleEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "MonitorFunction",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "SchedulerRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"version\":1,\"scheduledTime\":\"<aws.scheduler.scheduled-time>\"}",
+          "RetryPolicy": {
+            "MaximumRetryAttempts": 0,
+            "MaximumEventAgeInSeconds": 300
+          }
+        }
+      }
+    },
+    "BackupFailureAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Condition": "AlarmsEnabled",
+      "Properties": {
+        "AlarmDescription": "SYNTHETIC ACCEPTANCE ONLY. A backup reported failure, ambiguity, corruption, missing policy evidence or an exceeded bound. Passive state only; notification delivery is not configured.",
+        "ActionsEnabled": false,
+        "Namespace": "RackRelic/PhotoBackup",
+        "MetricName": "BackupFailure",
+        "Dimensions": [
+          {
+            "Name": "ArchiveBucket",
+            "Value": {
+              "Ref": "ArchiveBucket"
+            }
+          },
+          {
+            "Name": "BackupMode",
+            "Value": "synthetic"
+          }
+        ],
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "DatapointsToAlarm": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "WorkerExecutionErrorAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Condition": "AlarmsEnabled",
+      "Properties": {
+        "AlarmDescription": "A backup invocation crashed or timed out, including failures before a custom metric could be emitted. Passive state only; notification delivery is not configured.",
+        "ActionsEnabled": false,
+        "Namespace": "AWS/Lambda",
+        "MetricName": "Errors",
+        "Dimensions": [
+          {
+            "Name": "FunctionName",
+            "Value": {
+              "Ref": "WorkerFunction"
+            }
+          }
+        ],
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "DatapointsToAlarm": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "BackupStalenessAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Condition": "AlarmsEnabled",
+      "Properties": {
+        "AlarmDescription": "SYNTHETIC ACCEPTANCE ONLY. No durable verified success within 30 hours, or the independent monitor stopped reporting. Synthetic success is not production acceptance. Passive state only; notification delivery is not configured.",
+        "ActionsEnabled": false,
+        "Namespace": "RackRelic/PhotoBackup",
+        "MetricName": "LastVerifiedBackupAgeSeconds",
+        "Dimensions": [
+          {
+            "Name": "ArchiveBucket",
+            "Value": {
+              "Ref": "ArchiveBucket"
+            }
+          },
+          {
+            "Name": "BackupMode",
+            "Value": "synthetic"
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 3600,
+        "EvaluationPeriods": 1,
+        "DatapointsToAlarm": 1,
+        "Threshold": 108000,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "breaching"
+      }
+    }
+  },
+  "Outputs": {
+    "ArchiveBucketName": {
+      "Value": {
+        "Ref": "ArchiveBucket"
+      }
+    },
+    "ArchiveBucketArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "ArchiveBucket",
+          "Arn"
+        ]
+      }
+    },
+    "JobTableName": {
+      "Value": {
+        "Ref": "JobTable"
+      }
+    },
+    "WorkerFunctionName": {
+      "Value": {
+        "Ref": "WorkerFunction"
+      }
+    },
+    "MonitorFunctionName": {
+      "Value": {
+        "Ref": "MonitorFunction"
+      }
+    },
+    "WorkerScheduleName": {
+      "Value": {
+        "Ref": "WorkerSchedule"
+      }
+    },
+    "MonitorScheduleName": {
+      "Value": {
+        "Ref": "MonitorSchedule"
+      }
+    },
+    "DailyScheduleState": {
+      "Value": {
+        "Fn::If": [
+          "DailyScheduleEnabled",
+          "ENABLED (synthetic-only)",
+          "DISABLED"
+        ]
+      }
+    },
+    "LifecycleCleanupState": {
+      "Value": {
+        "Fn::If": [
+          "CleanupEnabled",
+          "ENABLED: current objects 9 days, noncurrent versions 1 additional day",
+          "DISABLED: archive will accumulate until a matched recovery retention policy is approved"
+        ]
+      }
+    },
+    "OperationalStatus": {
+      "Value": "Synthetic-only infrastructure. No photo backup or restore has been proved by this stack. Source credential issuance, production reads, restore authority, matching SQL restore and notification delivery require separate acceptance."
+    },
+    "WorkerRoleArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "WorkerRole",
+          "Arn"
+        ]
+      }
+    },
+    "WorkerRoleId": {
+      "Value": {
+        "Fn::GetAtt": [
+          "WorkerRole",
+          "RoleId"
+        ]
+      }
+    }
+  }
+}
