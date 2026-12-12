@@ -44,6 +44,12 @@
    backups:{kind:'restore_acceptance',state:'unavailable',observedAt:null,health:'unverified'}
   }};
  }
+ function readWebsiteAvailability(value,environmentId,now){
+  if(environmentId!=='acceptance-v1'||!value||!['reachable','unexpected_response','unknown'].includes(value.state)||typeof value.checkedAt!=='string'||!ISO.test(value.checkedAt))return null;
+  const checked=Date.parse(value.checkedAt);
+  if(!Number.isFinite(checked)||checked>now+30000||now-checked>300000)return null;
+  return {state:value.state,checkedAt:value.checkedAt};
+ }
  function validateAdminOverview(value,{environmentId,now=Date.now()}={}){
   if(value?.environmentId!==environmentId)throw Error('Overview environment mismatch');
   const s=sanitizeAdminSnapshot({...value,sources:{stripeObservedAt:value.sources?.stripe?.observedAt,sellerObservedAt:value.sources?.sellers?.observedAt,shippingObservedAt:value.sources?.shipping?.observedAt}},{now});
@@ -55,6 +61,8 @@
     if(provided[field]!==source[field])throw Error('Invalid or stale source classification');
    }
   }
+  const websiteAvailability=readWebsiteAvailability(value.websiteAvailability,environmentId,now);
+  if(websiteAvailability)expected.websiteAvailability=websiteAvailability;
   if(value.reserve!==undefined)expected.reserve=reserveRead.validate(value.reserve,{environmentId,now});
   if(value.ownerFixtureSetupAvailable!==undefined){if(typeof value.ownerFixtureSetupAvailable!=='boolean')throw Error('Invalid practice setup availability');expected.ownerFixtureSetupAvailable=value.ownerFixtureSetupAvailable;}
   return expected;
@@ -82,7 +90,7 @@
    if(s.state==='not_recorded')add('source_missing',4,name+': no information recorded yet. Current status is unknown.');
    else if(s.state==='stale')add('source_stale',4,name+': the last saved update is more than five minutes old.');
   }
-  if(data.sources.vercel.state==='unavailable')add('website_coverage',4,'Website health is not checked by this page yet.');
+  if(data.websiteAvailability?.state!=='reachable')add('website_coverage',data.websiteAvailability?.state==='unexpected_response'?3:4,data.websiteAvailability?.state==='unexpected_response'?'Rack Relic’s homepage returned an unexpected response. Open the public site to verify.':'Rack Relic’s homepage reachability could not be confirmed here.');
   if(data.sources.backups.state==='unavailable')add('backup_coverage',4,'Backup recovery has not been verified here yet.');
   const due=item=>typeof item.dueBy==='string'?Date.parse(item.dueBy):Infinity;
   items.sort((a,b)=>a.priority-b.priority||due(a)-due(b)||String(a.caseRef||'').localeCompare(String(b.caseRef||'')));
@@ -91,10 +99,10 @@
  function mount({document,window,fetchImpl,storage,environments,sessionProvider=null,onSessionLost=()=>{},onSignOut=null,endpoint='/api/test-admin',workModule=window.RackRelicAdminWork,queueModule=window.RackCommandQueue,setTimer=window.setTimeout.bind(window),clearTimer=window.clearTimeout.bind(window),clock=Date.now}={}){
   if(!['/api/test-admin','/api/command-center'].includes(endpoint)||sessionProvider!==null&&typeof sessionProvider!=='function'||sessionProvider&&endpoint!=='/api/command-center')throw Error('Invalid owner session transport');
   const $=id=>document.getElementById(id),notice=text=>{$('notice').textContent=text;};
-  let config=null,key=null,timer=null,controller=null,generation=0,pending=false,focused=typeof document.hasFocus==='function'?document.hasFocus():true,destroyed=false,sessionRaw=null,workClient=null,workRoot=null,queueClient=null,queueRoot=null,layoutReady=false,fixtureLinkVersion=0;
+  let config=null,key=null,timer=null,controller=null,generation=0,pending=false,focused=typeof document.hasFocus==='function'?document.hasFocus():true,destroyed=false,sessionRaw=null,workClient=null,workRoot=null,queueClient=null,queueRoot=null,layoutReady=false,fixtureLinkVersion=0,shippoController=null,shippoResult='';
   const visible=()=>!destroyed&&focused&&document.hidden!==true&&document.visibilityState!=='hidden';
   function clearFixtureSetup(){fixtureLinkVersion++;const root=$('owner-fixture-setup');if(root){root.replaceChildren();root.hidden=true;}}
-  function clearData(){queueClient?.destroy();queueClient=null;queueRoot?.replaceChildren();queueRoot=null;clearFixtureSetup();workClient?.destroy();workClient=null;workRoot?.replaceChildren();workRoot=null;layoutReady=false;$('overview').hidden=true;for(const id of ['attention','counts','sources','orders','cases','reserve-read'])$(id)?.replaceChildren();$('overview').replaceChildren();$('as-of').textContent='';if($('page-title'))$('page-title').textContent='Sign in to Rack Command';}
+  function clearData(){if(shippoController){shippoController.abort();shippoController=null;}shippoResult='';queueClient?.destroy();queueClient=null;queueRoot?.replaceChildren();queueRoot=null;clearFixtureSetup();workClient?.destroy();workClient=null;workRoot?.replaceChildren();workRoot=null;layoutReady=false;$('overview').hidden=true;for(const id of ['attention','counts','sources','orders','cases','reserve-read'])$(id)?.replaceChildren();$('overview').replaceChildren();$('as-of').textContent='';if($('page-title'))$('page-title').textContent='Sign in to Rack Command';}
   function stop(){generation++;if(timer!==null){clearTimer(timer);timer=null;}if(controller){controller.abort();controller=null;}pending=false;$('refresh').disabled=true;clearData();}
   function readSession(){if(sessionProvider){const s=sessionProvider();return UUID.test(s?.member||'')&&UUID.test(s?.sessionRef||'')?{raw:s.member+':'+s.sessionRef,member:s.member,sessionRef:s.sessionRef}:null;}if(!key)return null;try{const raw=storage.getItem(key);if(typeof raw!=='string'||raw.length>16384)return null;const saved=JSON.parse(raw);if(typeof saved?.token!=='string'||!/^\S{1,8192}$/.test(saved.token)||!UUID.test(saved.member||''))return null;return {raw,token:saved.token,member:saved.member};}catch{return null;}}
   function signedOut(message,remove=false){stop();if(remove&&key&&!sessionProvider)try{storage.removeItem(key);}catch{}if(remove&&sessionProvider)onSessionLost();sessionRaw=null;$('logout').hidden=true;$('signin-link').hidden=false;notice(message||'Sign in above with your practice owner account to open your control center.');}
@@ -108,6 +116,34 @@
   const caseLabels={warning_received:'Fraud warning received',warning_needs_response:'Fraud warning needs a response',warning_under_review:'Fraud warning under review',warning_closed:'Fraud warning closed',needs_response:'Response needed',under_review:'Stripe is reviewing the dispute',appeal_needs_response:'Appeal needs a response',appeal_under_review:'Appeal under review',won:'Dispute outcome: won',lost:'Dispute outcome: lost',prevented:'Dispute reported as prevented',conflicting_evidence:'Records disagree — review needed'};
   function reference(label,value){const el=document.createElement('details'),summary=text('summary',label+' '+value.replace(/^case_/,'').slice(0,8));el.append(summary,text('p','Full reference: '+value));return el;}
   function recordLink(label,target){const a=text('a',label);a.href='#'+target;return a;}
+  function renderShippoCheck(card){
+   const button=text('button','Check Shippo test connection'),status=text('p',shippoResult||'Checks a fictional Shippo shipment only. It will not save tracking on an order.');
+   button.id='rr-shippo-check-button';button.type='button';button.disabled=!!shippoController;
+   status.id='rr-shippo-check-status';status.setAttribute?.('role','status');
+   card.append(button,status);
+   button.addEventListener('click',async()=>{
+    const session=readSession(),version=generation;
+    if(!session||!current(version,session.raw)||shippoController)return;
+    const request=new AbortController();shippoController=request;shippoResult='Checking the Shippo test connection…';
+    status.textContent=shippoResult;button.disabled=true;
+    try{
+     const response=await fetchImpl(endpoint+'?action=shippo-check',{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'X-Rack-Shippo-Check':'owner-click-v1'},signal:AbortSignal.any([request.signal,AbortSignal.timeout(15000)])});
+     if(!current(version,session.raw)||request.signal.aborted)return;
+     if(response.status===401||response.status===403){signedOut('Your owner access could not be confirmed. Sign in again to open Rack Command.',true);return;}
+     if(!response.ok||cached(response)||response.headers?.get('X-Rack-Command-Session')!==session.sessionRef)throw Error('not verified');
+     const value=await response.json();
+     if(!current(version,session.raw)||request.signal.aborted)return;
+     if(value?.test!==true||value.mode!=='mock_tracking_probe'||value.status!=='TRANSIT')throw Error('not verified');
+     shippoResult='Shippo test connection responded: In transit (fictional). This did not record tracking on an order.';
+    }catch{if(current(version,session.raw)&&!request.signal.aborted)shippoResult='Shippo test connection could not be verified. Live tracking was not checked.';}
+    finally{
+     if(shippoController===request){
+      shippoController=null;
+      if(current(version,session.raw)){const b=$('rr-shippo-check-button'),s=$('rr-shippo-check-status');if(b)b.disabled=false;if(s)s.textContent=shippoResult;}
+     }
+    }
+   });
+  }
   function renderFixtureSetup(data,now){
    clearFixtureSetup();
    if(endpoint!=='/api/command-center'||typeof sessionProvider!=='function'||config.cookieSession!==true||config.environmentId!=='acceptance-v1'||data.ownerFixtureSetupAvailable!==true)return;
@@ -126,14 +162,24 @@
    const el=(tag,id,value)=>{const node=document.createElement(tag);if(id)node.id=id;if(value)node.textContent=value;return node;};
    const content=el('div','workspace-content');
    const section=(title,id)=>{const node=el('section');node.className='card';node.append(el('h2',null,title));if(id)node.append(el('div',id));content.append(node);return node;};
-   const links=el('nav');links.className='rack-navigation';links.setAttribute?.('aria-label','Control center sections');for(const [label,id]of [['Needs attention','attention-heading'],['Follow-up work','work-heading'],['Seller money held','reserve-heading'],['Orders at a glance','counts-heading'],['People','people-heading'],['Companies and connections','sources-heading'],['Recent orders','orders-heading'],['Disputes and reviews','cases-heading']]){const a=el('a',null,label);a.href='#'+id;links.append(a);}$('overview').append(links,content);
-   const help=el('details');help.append(el('summary',null,'How to use your control center'),el('p',null,'1. Read the items needing attention.  2. Check the related order or case.  3. Follow its next step. Payment information is view-only: this page cannot approve payments, issue refunds or pay sellers.'));content.append(help);
-   const attention=section('Needs your attention');attention.children[0].id='attention-heading';attention.append(el('ul','attention'));
+   const links=el('nav');links.className='rack-navigation';links.setAttribute?.('aria-label','Control center sections');for(const [label,id]of [...(showOrderRehearsal()?[['Start here','owner-start-heading']]:[]),['Needs attention','attention-heading'],['Follow-up work','work-heading'],['Seller money held','reserve-heading'],['Orders at a glance','counts-heading'],['People','people-heading'],['Companies and connections','sources-heading'],['Recent orders','orders-heading'],['Disputes and reviews','cases-heading']]){const a=el('a',null,label);a.href='#'+id;links.append(a);}$('overview').append(links,content);
    if(showOrderRehearsal()){
-    const rehearsal=section('One-order launch rehearsal');rehearsal.children[0].id='rehearsal-heading';
-    rehearsal.append(el('p',null,'Find the same test order below and review its payment, sample shipping, refund and seller hold. A saved sample delivery does not clear a hold.'),el('p',null,'No real charges, postage, refunds or payouts can be started from Rack Command.'),recordLink('View practice orders','orders-heading'));
-    const alerts=el('a',null,'Review urgent alert setup');alerts.href='/api/test-owner-alert';rehearsal.append(alerts);
+    const start=section('Start here');start.className+=' owner-start';start.setAttribute?.('aria-labelledby','owner-start-heading');start.children[0].id='owner-start-heading';
+    start.append(el('p',null,'New to Rack Command? Start with these four checks. This is a private practice dashboard, not a view of live sales.'));
+    const list=el('ol');list.className='owner-checklist';
+    const alertLink=el('a',null,'Review urgent alert setup');alertLink.href='/api/test-owner-alert';
+    const steps=[
+     ['Daily check','See what needs attention','Open this list first. Each item tells you what to check and what to do next.',recordLink('View items needing attention','attention-heading')],
+     ['Practice only','One-order launch rehearsal','Pick one sample order and check its payment, shipping update, refund and seller hold. A saved sample delivery does not clear a hold.',recordLink('View practice orders','orders-heading')],
+     ['Launch blocked','Keep checkout off','Wait for Stripe to confirm we can block all seller payouts until two business days after verified delivery, and longer if there is an open dispute. This page cannot turn checkout on.'],
+     ['Needs a test','Confirm urgent emails reach you','Review setup, then verify delivery to your Rack Relic inbox before relying on alerts. Opening setup does not send an email.',alertLink],
+    ];
+    for(const [status,title,description,link] of steps){const item=el('li');item.append(el('strong',null,status),el('h3',null,title),el('p',null,description));if(link)item.append(link);list.append(item);}
+    start.append(list,el('p',null,'Practice only: no real charges, shipping labels, refunds or payouts can be started here.'));
+   }else{
+    const help=el('details');help.append(el('summary',null,'How to use your control center'),el('p',null,'1. Read the items needing attention.  2. Check the related order or case.  3. Follow its next step. Payment information is view-only: this page cannot approve payments, issue refunds or pay sellers.'));content.append(help);
    }
+   const attention=section('Needs your attention');attention.children[0].id='attention-heading';attention.append(el('ul','attention'));
    const work=section('Your follow-up work');work.children[0].id='work-heading';if(!workRoot){workRoot=el('div','work-tools');if(config.workEnabled!==true)workRoot.append(el('p',null,'Your follow-up tools are being prepared for activation. They are not connected to this website yet.'));}work.append(workRoot);
    if(config.queueAckEnabled===true&&sessionProvider){const q=section('All orders and cases');q.children[0].id='queue-heading';queueRoot=el('div','queue-tools');q.append(queueRoot);}
    const reserve=section('Seller money owed and held');reserve.children[0].id='reserve-heading';const reserveRoot=el('div','reserve-read');reserve.append(reserveRoot);
@@ -160,10 +206,10 @@
    const names={database:'Orders and records · Supabase',stripe:'Payments and disputes · Stripe',sellers:'Seller verification · Stripe',shipping:'Shipping updates · Shippo',vercel:'Website · Vercel',backups:'Backups and recovery'};
    for(const [k,s]of Object.entries(data.sources)){const card=document.createElement('article');card.className='card';card.append(text('h3',names[k]));let description;
     if(k==='database')description='Practice records loaded. This does not check the other services directly.';
-    else if(k==='vercel')description='Not checked here yet. Website errors and availability are not connected to this page.';
+    else if(k==='vercel')description=data.websiteAvailability?(data.websiteAvailability.state==='reachable'?'The public homepage responded.':data.websiteAvailability.state==='unexpected_response'?'The public homepage returned an unexpected response.':'Public homepage reachability is unknown.')+' This checks the homepage only, not Vercel errors, checkout, or other pages.':'Not checked here yet. Website errors and availability are not connected to this page.';
     else if(k==='backups')description='Not verified yet. A backup plan alone does not prove that records and photos can be restored.';
     else description=s.state==='not_recorded'?'No information recorded yet. Current status is unknown.':s.state==='stale'?'Last saved update is more than five minutes old. Current status is unknown.':'Recent practice information is saved. The service itself has not been checked directly.';
-    card.append(text('p',description),text('p','Last saved update: '+format(s.observedAt)));const shortcut=k==='database'?['Open Rack test database','https://supabase.com/dashboard/project/tzymapahsfiyhgilsmxl']:k==='backups'?['Open private photo archive','https://dash.cloudflare.com/7a3ed4f82692abebebc6447e5f5e217c/r2/default/buckets/rack-relic-private-photo-archive']:null;if(shortcut&&config.environmentId==='acceptance-v1'){const link=text('a',shortcut[0]);link.href=shortcut[1];link.target='_blank';link.rel='noopener noreferrer';card.append(link);}if(k==='vercel'&&s.revision){const details=document.createElement('details');details.append(text('summary','Technical details'),text('p','Practice website version: '+s.revision));card.append(details);}$('sources').append(card);
+    card.append(text('p',description),text('p',k==='vercel'?'Homepage checked: '+(data.websiteAvailability?format(data.websiteAvailability.checkedAt):'not confirmed'):'Last saved update: '+format(s.observedAt)));const shortcut=k==='database'?['Open Rack test database','https://supabase.com/dashboard/project/tzymapahsfiyhgilsmxl']:k==='backups'?['Open private photo archive','https://dash.cloudflare.com/7a3ed4f82692abebebc6447e5f5e217c/r2/default/buckets/rack-relic-private-photo-archive']:null;if(shortcut&&config.environmentId==='acceptance-v1'){const link=text('a',shortcut[0]);link.href=shortcut[1];link.target='_blank';link.rel='noopener noreferrer';card.append(link);}if(k==='vercel'&&s.revision){const details=document.createElement('details');details.append(text('summary','Technical details'),text('p','Practice website version: '+s.revision));card.append(details);}if(k==='shipping'&&config.shippoProbeAvailable===true&&showOrderRehearsal())renderShippoCheck(card);$('sources').append(card);
    }
    for(const [name,description]of [['Domain name · GoDaddy','Manages Rack Relic\'s domain name. Domain and billing status are not checked here yet.'],['Rack Relic email · Microsoft 365','Rack Relic\'s mailbox is not connected to this control center yet. No CCP mailbox is used.'],['Email alerts · Resend','Not verified here. The earlier fictional email test is preserved; this page does not establish live alert coverage.'],['Source code · GitHub','Not verified here. Refreshing Rack Command does not check the repository, pull request or build.']]){const card=document.createElement('article');card.className='card';card.append(text('h3',name),text('p',description));if(name==='Email alerts · Resend'&&config.environmentId==='acceptance-v1'&&typeof sessionProvider==='function'){const link=text('a','Email alert setup check');link.href='/api/test-owner-alert';card.append(link);}$('sources').append(card);}
    for(const o of data.orders){const row=document.createElement('tr');row.id='order-'+o.orderRef;const ref=text('td',''),status=text('td','');ref.append(reference('Order',o.orderRef));const draft=draftButton({kind:'order',ref:o.orderRef});if(draft)ref.append(draft);const shipping=o.shipping===undefined?'Shipping: not connected to this order view yet':o.shipping===null?'Shipping: no sample tracking saved':'Shipping (last saved sample): '+shippingLabels[o.shipping.status]+' · '+format(o.shipping.observedAt);for(const line of [orderLabels[o.state],riskLabels[o.riskStatus],...(showOrderRehearsal()?[shipping]:[]),refundLabels[o.refundState],'Seller money stays on hold'])status.append(text('p',line));row.append(ref,status,text('td',new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(o.totalCents/100)),text('td',format(o.observedAt)));$('orders').append(row);}
@@ -190,7 +236,7 @@
   async function start(){
    try{const response=await fetchImpl(endpoint+'?action=config',{method:'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!response.ok||cached(response))throw Error('Unavailable configuration');const value=await response.json();if(destroyed)return;
     const row=Array.isArray(environments)?environments.find(e=>e.id===value.environmentId&&e.projectUrl===value.projectUrl&&e.returnUrl===value.returnUrl):null;
-    if(!!sessionProvider!==(value.cookieSession===true)||value.test!==true||value.live!==false||value.queueAckEnabled!==undefined&&typeof value.queueAckEnabled!=='boolean'||value.queueAckEnabled===true&&(!sessionProvider||value.environmentId!=='acceptance-v1')||value.workEnabled!==undefined&&typeof value.workEnabled!=='boolean'||value.reserveReadEnabled!==undefined&&typeof value.reserveReadEnabled!=='boolean'||value.reserveReadEnabled===true&&(value.environmentId!=='acceptance-v1'||value.reserveReadVersion!==reserveRead.VERSION)||!row||window.location?.origin!==new URL(row.returnUrl).origin)throw Error('Unapproved test environment');
+    if(!!sessionProvider!==(value.cookieSession===true)||value.test!==true||value.live!==false||value.queueAckEnabled!==undefined&&typeof value.queueAckEnabled!=='boolean'||value.queueAckEnabled===true&&(!sessionProvider||value.environmentId!=='acceptance-v1')||value.shippoProbeAvailable!==undefined&&(typeof value.shippoProbeAvailable!=='boolean'||value.shippoProbeAvailable&&(!sessionProvider||value.environmentId!=='acceptance-v1'))||value.workEnabled!==undefined&&typeof value.workEnabled!=='boolean'||value.reserveReadEnabled!==undefined&&typeof value.reserveReadEnabled!=='boolean'||value.reserveReadEnabled===true&&(value.environmentId!=='acceptance-v1'||value.reserveReadVersion!==reserveRead.VERSION)||!row||window.location?.origin!==new URL(row.returnUrl).origin)throw Error('Unapproved test environment');
     config=value;key='rr-private-test-session'+(row.id==='acceptance-v1'?':acceptance-v1':'');$('signin-link').href=sessionProvider?'#command-signin':row.returnUrl;await refresh();if(!readSession())signedOut();
    }catch{signedOut('This practice control center is not ready to open yet. Ask for help checking its setup.');}
   }

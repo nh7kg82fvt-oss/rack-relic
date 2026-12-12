@@ -6,7 +6,7 @@ const ENVIRONMENTS=require('../test-environments.js');
 const A=TEST_ENVIRONMENTS.acceptance,L=TEST_ENVIRONMENTS.legacy,OP='11111111-1111-4111-8111-111111111111',O='22222222-2222-4222-8222-222222222222';
 const tick=()=>new Promise(r=>setImmediate(r));
 const textOf=node=>[node.textContent,...node.children.map(textOf)].join(' ');
-function setup({environment=A,configPatch={},origin=environment.previewOrigin,signed=true,onOverview,oldLegacySession=false,workModule,cookieMode=false,onSignOut,signalWriteFails=false}={}){
+function setup({environment=A,configPatch={},origin=environment.previewOrigin,signed=true,onOverview,onShippo,oldLegacySession=false,workModule,cookieMode=false,onSignOut,signalWriteFails=false}={}){
  let now=Date.now(),next=0,reads=0;const nodes=new Map(),timers=new Map(),calls=[],events={},docEvents={},key='rr-private-test-session'+(environment.id==='acceptance-v1'?':acceptance-v1':''),saved=new Map();
  const session=JSON.stringify({token:'test-operator-token',member:OP,email:'not-rendered@example.invalid'});if(signed)saved.set(key,session);if(oldLegacySession)saved.set('rr-private-test-session',session);
  const element=tag=>({set id(value){nodes.set(value,this);},tag,textContent:'',children:[],hidden:false,disabled:false,events:{},append(...items){this.children.push(...items);},replaceChildren(){this.children=[];},addEventListener(k,fn){this.events[k]=fn;},fire(k='click'){return this.events[k]?.({});}});
@@ -17,7 +17,7 @@ function setup({environment=A,configPatch={},origin=environment.previewOrigin,si
  const signalValues=new Map(),notifications=[];let nonce=0;const window={location:{origin},setTimeout:setTimer,clearTimeout:clearTimer,addEventListener(k,fn){events[k]=fn;},removeEventListener(k){delete events[k];},localStorage:{setItem(k,v){if(signalWriteFails)throw Error('storage blocked');signalValues.set(k,v);}},crypto:{randomUUID:()=>String(++nonce).padStart(8,'0')+'-0000-4000-8000-000000000000'},CustomEvent:class extends Event{constructor(type,{detail}){super(type);this.detail=detail;}},dispatchEvent(event){notifications.push(event);return true;}};
  const storage={getItem:k=>{reads++;return saved.get(k)??null;},setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)};
  const valid=()=>projectAdminOverview({test:true,live:false,releaseEnabled:false,observedAt:new Date(now).toISOString(),counts:{orders:1,paidOrders:1,heldOrders:1,sellers:1,openCases:0,alertDeliveryGaps:0},orders:[{orderRef:O,state:'paid',riskStatus:'review',refundState:'none',totalCents:3502,observedAt:new Date(now-10000).toISOString(),holdRequired:true}],cases:[],hasMoreOrders:false,hasMoreCases:false,sources:{stripeObservedAt:new Date(now-600000).toISOString(),sellerObservedAt:null,shippingObservedAt:null}},{environmentId:environment.id,now});
- let overviewNumber=0;const fetchImpl=async(url,options)=>{calls.push({url,options});assert.equal(options.method,'GET');assert.equal(options.cache,'no-store');if(url.endsWith('config'))return Response.json({test:true,live:false,environmentId:environment.id,projectUrl:environment.projectUrl,returnUrl:environment.returnUrl,...(cookieMode?{cookieSession:true}:{}),...configPatch});assert.equal(url,(cookieMode?'/api/command-center':'/api/test-admin')+'?action=overview');if(cookieMode)assert.equal(options.headers.Authorization,undefined);else assert.ok(options.headers.Authorization.startsWith('Bearer '));const n=++overviewNumber;if(onOverview)return onOverview(n,valid,options);return Response.json(valid(),{headers:cookieMode?{'X-Rack-Command-Session':O}:{}});};
+ let overviewNumber=0;const fetchImpl=async(url,options)=>{calls.push({url,options});assert.equal(options.method,'GET');assert.equal(options.cache,'no-store');if(url.endsWith('config'))return Response.json({test:true,live:false,environmentId:environment.id,projectUrl:environment.projectUrl,returnUrl:environment.returnUrl,...(cookieMode?{cookieSession:true}:{}),...configPatch});if(url.endsWith('shippo-check')){assert.ok(onShippo);assert.equal(options.headers['X-Rack-Shippo-Check'],'owner-click-v1');return onShippo(options);}assert.equal(url,(cookieMode?'/api/command-center':'/api/test-admin')+'?action=overview');if(cookieMode)assert.equal(options.headers.Authorization,undefined);else assert.ok(options.headers.Authorization.startsWith('Bearer '));const n=++overviewNumber;if(onOverview)return onOverview(n,valid,options);return Response.json(valid(),{headers:cookieMode?{'X-Rack-Command-Session':O}:{}});};
  const client=mount({document,window,fetchImpl,storage,environments:ENVIRONMENTS,...(cookieMode?{endpoint:'/api/command-center',sessionProvider:()=>saved.has(key)?{member:OP,sessionRef:O}:null,onSessionLost:()=>saved.delete(key)}:{}),onSignOut,workModule,setTimer,clearTimer,clock:()=>now});
  const flatten=node=>[node,...node.children.flatMap(flatten)];
  return {client,get,saved,key,timers,calls,events,docEvents,document,session,valid,window,signalValues,notifications,storageReads:()=>reads,all:()=>[...nodes.values()].flatMap(flatten),overviewCalls:()=>calls.filter(c=>c.url.endsWith('overview')),advance:n=>now+=n,async timer(){const [id,t]=[...timers][0]||[];assert.ok(t,'scheduled poll');timers.delete(id);now+=t.delay;t.fn();await tick();}};
@@ -169,6 +169,21 @@ test('Rack Command rehearsal pairs a payment, sample shipment, refund and hold o
  x.events.blur();assert.equal(x.get('overview').children.length,0);x.client.destroy();
 });
 
+test('first-time owner sees safe next steps before the detailed cards, only in Rack Command',async()=>{
+ const command=setup({cookieMode:true});await tick();
+ const contents=command.get('workspace-content'),start=contents.children[0];
+ assert.equal(start.children[0].textContent,'Start here');
+ const items=start.children.find(n=>n.tag==='ol').children;
+ assert.deepEqual(items.map(n=>n.children[0].textContent),['Daily check','Practice only','Launch blocked','Needs a test']);
+ assert.match(textOf(items[2]),/Keep checkout off.*Stripe.*two business days after verified delivery.*open dispute/);
+ assert.match(textOf(items[3]),/verify delivery to your Rack Relic inbox/);
+ assert.ok(!items[2].children.some(n=>n.tag==='button'||n.tag==='a'));
+ assert.deepEqual(items.flatMap(n=>n.children.filter(n=>n.tag==='a').map(n=>n.href)),['#attention-heading','#orders-heading','/api/test-owner-alert']);
+ assert.ok(command.calls.every(c=>c.options.method==='GET'&&c.url.startsWith('/api/command-center?')));
+ command.client.destroy();
+ const standalone=setup();await tick();assert.doesNotMatch(textOf(standalone.get('overview')),/Start here|Launch blocked/);standalone.client.destroy();
+});
+
 test('order shipping distinguishes old projection, no sample, and conflicting sample evidence',async()=>{
  for(const [shipping,expected] of [[undefined,'Shipping: not connected to this order view yet'],[null,'Shipping: no sample tracking saved'],['REVIEW','Conflicting sample evidence — check manually']]){
   const x=setup({cookieMode:true,onOverview:async(n,valid)=>{
@@ -185,4 +200,38 @@ test('unknown sample status is not promoted into a delivered or payable order',a
  assert.equal(x.get('overview').hidden,true);
  assert.match(x.get('notice').textContent,/current status of Stripe and shipping is unknown/);
  assert.equal(x.get('orders').children.length,0);x.client.destroy();
+});
+
+test('Rack Command shows only fresh homepage reachability and never marks runtime healthy',async()=>{
+ for(const state of ['reachable','unexpected_response','unknown','healthy','stale']){
+  const x=setup({cookieMode:true,onOverview:(_n,valid)=>{const data=valid();data.websiteAvailability={state:state==='stale'?'reachable':state,checkedAt:state==='stale'?new Date(Date.now()-360001).toISOString():new Date().toISOString()};return Response.json(data,{headers:{'X-Rack-Command-Session':O}});}});
+  await tick();
+  const card=x.get('sources').children.find(c=>c.children[0].textContent==='Website · Vercel');
+  assert.ok(card,'website card renders');
+  const body=textOf(card);
+  if(state==='reachable'){assert.match(body,/public homepage responded/i);assert.match(body,/not Vercel errors, checkout/);}
+  else assert.doesNotMatch(body,/homepage responded|\bhealthy\b/i);
+  assert.ok(x.calls.every(c=>c.url.startsWith('/api/command-center?')),'browser never contacts the public website or Vercel');
+  x.client.destroy();
+ }
+});
+
+test('Shippo probe runs only when clicked, marks fictional status, and never attaches it to an order',async()=>{
+ const x=setup({cookieMode:true,configPatch:{shippoProbeAvailable:true},onShippo:async()=>Response.json({test:true,mode:'mock_tracking_probe',status:'TRANSIT'},{headers:{'X-Rack-Command-Session':O}})});
+ await tick();assert.equal(x.calls.filter(c=>c.url.endsWith('shippo-check')).length,0);
+ await x.timer();assert.equal(x.calls.filter(c=>c.url.endsWith('shippo-check')).length,0);
+ const btn=x.get('rr-shippo-check-button');assert.match(btn.textContent,/Check Shippo/);await btn.fire();
+ assert.equal(x.calls.filter(c=>c.url.endsWith('shippo-check')).length,1);
+ assert.match(x.get('rr-shippo-check-status').textContent,/In transit .fictional/);
+ assert.doesNotMatch(textOf(x.get('orders')),/In transit/);
+ x.client.destroy();
+});
+test('a late Shippo reply cannot restore its result after sign out',async()=>{
+ let release;
+ const x=setup({cookieMode:true,configPatch:{shippoProbeAvailable:true},onShippo:async()=>new Promise(r=>{release=r;})});
+ await tick();const finish=x.get('rr-shippo-check-button').fire();assert.ok(release);
+ const signal=x.calls.find(c=>c.url.endsWith('shippo-check')).options.signal;
+ x.get('logout').fire();assert.equal(signal.aborted,true);
+ release(Response.json({test:true,mode:'mock_tracking_probe',status:'TRANSIT'},{headers:{'X-Rack-Command-Session':O}}));await finish;
+ assert.equal(x.get('overview').hidden,true);assert.doesNotMatch(x.get('rr-shippo-check-status').textContent,/In transit/);x.client.destroy();
 });
