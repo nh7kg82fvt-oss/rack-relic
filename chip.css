@@ -67,3 +67,17 @@ header .primary-market-nav .chip-nav{grid-column:1/-1;background:#ede4f7;min-hei
 }
 .chip-strip strong a{text-decoration:none}
 .chip-strip strong a:hover em{text-decoration:underline}
+#chip-practice{width:min(520px,94vw);max-height:90dvh;border:0;border-radius:6px;padding:clamp(16px,4vw,30px);background:#faf9f6;color:#19181b}
+#chip-practice::backdrop{background:rgba(23,15,37,.62)}
+#chip-practice h2{font-size:32px;letter-spacing:-.055em;margin:10px 0}
+#chip-practice p{font-size:14px;margin:8px 0 14px}
+#chip-practice .eyebrow{font-size:11px;font-weight:bold;letter-spacing:1px}
+#chip-example{display:flex;align-items:center;background:#ecddfc;gap:12px;padding-right:10px}
+#chip-example p{margin:0}
+.chip-shoe{width:26%;aspect-ratio:1;background:url('/categories.webp') 50% 0/306% 204%}
+.chip-fields{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr));margin:15px 0}
+.chip-fields label{display:grid;font-size:13px;gap:5px;font-weight:700}
+.chip-fields input,.chip-fields select{min-width:0;max-width:100%;padding:10px 6px;border:1px solid #999;background:white;font:16px sans-serif}
+.chip-fields input[readonly]{background:#f1ede8;border-color:#ded9d3}
+#chip-practice button{width:100%;justify-content:center}
+@media(max-width:500px){.chip-fields label:first-child,.chip-fields label:last-child{grid-column:1/-1}}
