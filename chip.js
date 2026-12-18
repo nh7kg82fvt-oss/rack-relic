@@ -5,10 +5,21 @@ function fillChipDraft(piece, input) {
   }
 }
 
+// Browsing release only. Activate account rewards in a separate reviewed release.
+const CHIP_REWARDS_LIVE = false;
+
 // Practice uses its own dialog. No listing form, account, storage or network writes.
 document.addEventListener('DOMContentLoaded', () => {
   const card = document.querySelector('#chip-rewards .chip-cards article:last-child');
   if (!card) return;
+  if (!CHIP_REWARDS_LIVE) {
+    const cards = card.parentElement.children;
+    document.getElementById('chip-intro').textContent = 'Chip Rewards is coming soon. Try a practice resale below.';
+    document.getElementById('chip-actions').replaceChildren();
+    cards[0].querySelector('p').textContent = 'Preview only. Points are not being issued yet.';
+    cards[0].querySelectorAll('p')[1].textContent = 'We’re planning rewards for giving clothes a second life. Details will be announced before launch.';
+    cards[1].querySelector('p').textContent = 'Coming soon. Use points to give a piece more visibility in Featured results.';
+  }
   const button = document.createElement('button');
   button.type = 'button';
   button.id = 'chip-try';
@@ -47,6 +58,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 window.RackChip = {
   connect(client) {
+    if (!CHIP_REWARDS_LIVE) return null;
     const $ = id => document.getElementById(id);
     const node = (tag, text) => {
       const item = document.createElement(tag);
