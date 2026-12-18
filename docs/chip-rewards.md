@@ -1,6 +1,21 @@
 # Chip Rewards pilot
 
-The browsing release shows a practice experience. Keep account rewards and checkout disabled. No real listing bonus, ranking boost, purchase, payout, wallet or token transfer occurs in practice. The rules below describe an isolated points experiment. Points have no cash value or conversion to crypto.
+The browsing release shows a practice experience. Keep account rewards and checkout disabled. Practice points have no cash value or conversion to tokens. Listing bonuses, orders, sales and ranking boosts are examples. The separate test below uses only two disposable recipients.
+
+## Try the connected preview
+
+1. Open the protected preview for the `chip-rewards-practice-and-reversals` branch and go to `/rewards`. Use the deployment URL. Confirm the Solana Devnet message appears below the sneaker example.
+2. Choose **+250 pts** for **Buy $50 sneakers**. This models a completed purchase with delivery and the return hold already cleared. The +250 points are local to the exercise. The preview sends one pre-authorized transaction with 50 test RUNIT for each of the fixed buyer and seller. These are independent outcomes.
+3. Wait for confirmation. The Explorer link appears only after both transfers have finalized and all three ledger changes match. If confirmation is delayed, use **Check again**. The link opens Solana Devnet.
+4. All testers share one fictional order, `sneakers-01`. When it is already confirmed, the receipt is shown instead of sending again. Resetting the page, returning the sneakers, or changing accounts only affects the local points exercise. A practice return cannot reverse a finalized transfer. Other listings, real purchases, payment events and the bag example cannot initiate this transfer.
+
+## How the test stays isolated
+
+- This branch uses a dedicated Devnet mint representing the 100 million test rewards only. Minting is disabled. Its balance, recipient accounts and nonce are separate from production. No mainnet endpoints, private keys or order data are provided to the site.
+- The branch-specific preview secret `CHIP_DEVNET_ORDER_V1` holds one signed packet, never a key. Its digest, accounts, expected signature and synthetic memo are pinned by `server/chip_sneakers.json`. The API will only submit those bytes on the exact Devnet network. It refuses caller-selected amounts, accounts, queries and payloads. A durable nonce is advanced in the same transaction, making duplicate submissions harmless across workers. If submission is uncertain, reconcile the pinned signature before issuing any replacement.
+- Keep Vercel deployment protection and system variables enabled. Only the configured preview host or its branch alias works. A missing or invalid configuration leaves the exercise points-only. The private practice endpoint does not authenticate orders for a production system. Keep this feature out of a production release.
+- Disable the demo by removing its preview variable and retiring existing preview deployments that still have it. This cannot revoke a signed packet already in circulation. Never commit a signed packet. A new test requires a fresh nonce value, a newly reviewed order and a new signed packet.
+- Test the handlers with `node --test tests/chip*.test.cjs`. Tests mock the RPC. The separate QA check clicked the practice action in a local DOM with Solana Devnet connected and verified a [finalized test transfer](https://explorer.solana.com/tx/nYMqo2ZLDPsYP6rwitvsUEgFJ5WuHfbU6Gh43speryeGBK7DXr1BCZ9vvtwrkCwnGUaM8Evz5cWz4KQ2yWT3i8P?cluster=devnet). It used a separate packet from the hosted example.
 
 ## Try the ledger offline
 

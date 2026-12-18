@@ -1,0 +1,17 @@
+{
+  "signature": "2KYgAPLhpUw69DHC4ffaJuTNCxxtkYrUPuPNQqCfrgcGCggp7AFbvfKzV4bKAWJwyJwRLk2xP2eeDq2sEyV7zW8F",
+  "hash": "9ee6d42277dfec5c785fce24c70d68decb74ba702b94f9cb7e6e98e57c976dbe",
+  "mint": "ByfczYwRCcMJXGWMyRhNt2x58p4sShhqaWbgYHkGcCcV",
+  "accounts": {
+    "rewards": "8q95uYw2Wj66cTNtHtDFAwwwNZ6kaeFyEgxr4maVKgii",
+    "buyer": "ALYpGsQeagDQfU8PwsTKoEk2TVycEBWxJgGohJcdCGZx",
+    "seller": "BE2RQffyUoNv5gEXDmfSK2q67rReYyVYsS5se4PXne6z"
+  },
+  "owners": {
+    "rewards": "3Raign7HZoPQaTDNoWYX8ThLtzSbTcNZKESqzU1R53ER",
+    "buyer": "121hkya3vRncrr2U9SU1GASaKcfBiVxL649DsHviZB8x",
+    "seller": "DSxFAQ1kzPhD5uj52cAwkhaPVUDs7pXSZerb7DRh5WUp"
+  },
+  "nonce": "97gFFfijzRN7PepbMp8T8JAEHzCBDtnfQ19aZWoTevcQ",
+  "memo": "Chip Rewards / DEVNET / sneakers-01 / preview"
+}

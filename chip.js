@@ -1,4 +1,4 @@
-/* Points and validated order snapshots only. No wallet or payment actions. */
+/* Practice points. Only the protected demo can request a fixed test order. */
 function fillChipDraft(piece, input) {
   for (const [field,key] of Object.entries({name:'title',brand:'brand',size:'size',category:'category'})) {
     input(field).value = piece[key];
@@ -49,6 +49,99 @@ function createChipPracticeLedger() {
   };
 }
 
+// The preview server owns the order, amount and both test accounts. Never
+// accept these from a form, URL, customer profile or browser wallet.
+function installChipDevnet(panel) {
+  if (CHIP_REWARDS_LIVE || location.protocol !== 'https:' ||
+      !location.hostname.endsWith('.vercel.app')) return;
+  const active = () => /^\/rewards\/?$/.test(location.pathname);
+  const message = panel.querySelector('[role="status"]');
+  const check = panel.querySelector('button');
+  const link = panel.querySelector('a');
+  const order = 'sneakers-01';
+  const delays = [1500, 3000, 5000, 8000, 13000];
+  let mode, busy = false, queued = false, submitted = false, timer;
+
+  function show(state, text) {
+    panel.dataset.state = state;
+    if (state !== 'unavailable') panel.dataset.mode = mode;
+    panel.hidden = false;
+    message.textContent = text;
+    check.hidden = !['pending', 'unavailable'].includes(state);
+    check.textContent = queued && !submitted ? 'Retry test order' : 'Check again';
+  }
+  async function request(method = 'GET', poll = 0) {
+    if (busy || !active()) return;
+    clearTimeout(timer);
+    busy = true;
+    check.disabled = true;
+    try {
+      const response = await fetch('/api/chip-devnet', {
+        method, credentials:'same-origin', redirect:'error', cache:'no-store',
+        headers:method === 'POST' ? {'x-chip-practice':order} : {},
+        signal:AbortSignal.timeout(20000)
+      });
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (data.network !== 'devnet' || data.order !== order ||
+          !['transfer','simulation'].includes(data.mode) || (mode && mode !== data.mode)) throw Error();
+      mode = data.mode;
+      if (data.status === 'ready' && method === 'GET') {
+        if (submitted) throw Error(); // An unconfirmed send is never retried automatically.
+        show('ready', mode === 'simulation' ?
+          'Try the sneakers to simulate 50 test $RUNIT per side. No tokens will move.' :
+          'Try the sneakers to send 50 test $RUNIT each to a sample buyer and seller, once per preview.');
+      } else if (data.status === 'pending') {
+        submitted = true;
+        show('pending', 'Waiting for the Devnet result. Both practice accounts share one order.');
+        if (active() && poll < delays.length) {
+          timer = setTimeout(() => request('GET', poll + 1), delays[poll]);
+        }
+      } else if (data.buyer === 50 && data.seller === 50) {
+        if (mode === 'simulation' && data.status === 'simulated') {
+          submitted = true;
+          show('simulated', 'Simulation complete. Buyer +50 and seller +50 test $RUNIT. No tokens moved.');
+        } else if (mode === 'transfer' && data.status === 'finalized' &&
+            typeof data.signature === 'string' && /^[1-9A-HJ-NP-Za-km-z]{87,88}$/.test(data.signature)) {
+          submitted = true;
+          show('finalized', 'Confirmed. The test buyer and seller each received 50 test $RUNIT.');
+          link.href = 'https://explorer.solana.com/tx/' + data.signature + '?cluster=devnet';
+          link.hidden = false;
+        } else throw Error();
+      } else throw Error();
+    } catch {
+      show('unavailable', submitted ?
+        'We couldn’t verify this order. Check its status again before assuming it went through.' :
+        'Practice points still work. The test connection is unavailable. Please try again.');
+    } finally {
+      busy = false;
+      check.disabled = false;
+    }
+    if (queued && panel.dataset.state === 'ready') purchase();
+  }
+  function purchase() {
+    if (!active() || submitted) return;
+    queued = true;
+    if (panel.dataset.state === 'unavailable') check.textContent = 'Retry test order';
+    if (busy || panel.dataset.state !== 'ready') return;
+    submitted = true;
+    queued = false;
+    show('checking', mode === 'simulation' ? 'Running a Devnet simulation…' : 'Submitting one test order…');
+    request('POST');
+  }
+  function visit() {
+    clearTimeout(timer);
+    if (!active()) queued = false;
+    else if (!panel.dataset.state || panel.dataset.state === 'pending') request();
+  }
+  check.onclick = () => request();
+  window.addEventListener('rack-route-changed', visit);
+  window.addEventListener('pageshow', visit);
+  window.addEventListener('pagehide', () => clearTimeout(timer));
+  visit();
+  return purchase;
+}
+
 function installPointsPreview(root, openDraft) {
   const find = selector => root.querySelector(selector);
   root.classList.add('chip-preview');
@@ -63,7 +156,7 @@ function installPointsPreview(root, openDraft) {
         <h3>Try Chip Rewards</h3>
         <button type="button" data-do="reset" class="chip-reset">Start over</button>
       </div>
-      <p class="chip-note">Try a listing or order. Nothing is saved or posted. Practice points have no cash or crypto value.</p>
+      <p class="chip-note">Try a sample listing or order. Practice points have no cash value and can’t be exchanged for crypto.</p>
       <div class="chip-lab-grid">
         <section aria-label="Practice earning points">
           <div class="chip-task">
@@ -76,6 +169,13 @@ function installPointsPreview(root, openDraft) {
             <div><h4>Buy $50 sneakers</h4><p>5 points per dollar after verification.</p></div>
             <button type="button" data-do="buy">+250 pts</button>
           </div>
+          <section id="chip-devnet" hidden aria-label="Sneakers test order">
+            <strong>★ $RUNIT · SOLANA DEVNET</strong>
+            <p role="status" aria-atomic="true"></p>
+            <small>Test accounts only. No real value. Returns and resets affect points only.</small>
+            <button type="button" class="chip-reset" id="chip-devnet-check" hidden>Check again</button>
+            <a target="_blank" rel="noopener noreferrer" hidden>View test receipt ↗</a>
+          </section>
           <div class="chip-task">
             <span class="chip-tile tile-carry" aria-hidden="true"></span>
             <div><h4>Sell a vintage bag</h4><p>Bonus for your first verified sale.</p></div>
@@ -101,8 +201,9 @@ function installPointsPreview(root, openDraft) {
     </div>`);
   find('.chip-resale').append(openDraft);
   const finePrint = find('#chip-private + p');
-  if (finePrint) finePrint.textContent = 'Practice only. Rewards and checkout are closed. Leaving this page resets your examples.';
+  if (finePrint) finePrint.textContent = 'Practice only. Customer rewards and checkout are closed. Leaving this page resets your practice points.';
   const area = find('.chip-sandbox');
+  const purchase = installChipDevnet(find('#chip-devnet'));
   const action = name => area.querySelector('[data-do="' + name + '"]');
   let ledger;
   function render() {
@@ -163,7 +264,10 @@ function installPointsPreview(root, openDraft) {
     if (!control || control.disabled) return;
     const key = control.dataset.do;
     if (key === 'reset') return reset();
-    if (ledger.apply(key)) render();
+    if (ledger.apply(key)) {
+      render();
+      if (key === 'buy') purchase?.();
+    }
   });
   reset();
   window.addEventListener('rack-route-changed', reset);
