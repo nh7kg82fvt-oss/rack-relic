@@ -81,3 +81,85 @@ header .primary-market-nav .chip-nav{grid-column:1/-1;background:#ede4f7;min-hei
 .chip-fields input[readonly]{background:#f1ede8;border-color:#ded9d3}
 #chip-practice button{width:100%;justify-content:center}
 @media(max-width:500px){.chip-fields label:first-child,.chip-fields label:last-child{grid-column:1/-1}}
+
+/* Fictional, in-memory examples on /rewards only. */
+.chip-preview .hero-panel{grid-template-columns:55% 45%}
+.chip-preview .hero-copy{padding:clamp(22px,3vw,44px)}
+.chip-preview .hero-copy .eyebrow{margin:0 0 12px;font-size:12px;letter-spacing:.13em;font-weight:800}
+.chip-preview #chip-total{margin:0 0 12px;line-height:1;letter-spacing:-.065em;font-size:clamp(46px,5vw,70px)}
+.chip-preview .chip-art img{position:absolute;inset:0;height:100%;object-fit:cover;object-position:50% 24%}
+.chip-preview #chip-actions progress{max-width:350px;height:11px;margin:0;accent-color:#201729}
+.chip-lab-title,.chip-task{display:flex;align-items:center;gap:16px}
+.chip-lab-title{justify-content:space-between;margin-top:30px}
+.chip-lab-title h3,.chip-sandbox h4{font-size:clamp(23px,3vw,34px);letter-spacing:-.055em;margin:0;line-height:1.08}
+.chip-sandbox h4{font-size:22px;letter-spacing:-.04em}
+.chip-sandbox p,.chip-events #chip-demo-log{margin:7px 0 0;color:#514e56;font-size:14px}
+.chip-sandbox button{font-family:inherit;line-height:1.25;cursor:pointer;min-height:44px}
+.chip-sandbox button:disabled{opacity:1;cursor:default}
+.chip-sandbox .chip-reset{font-size:14px;text-decoration:underline;text-underline-offset:4px;color:#38313a;background:none;border:none;padding:2px;white-space:nowrap}
+.chip-lab-grid{display:grid;grid-template-columns:1.45fr 1fr;gap:clamp(20px,3vw,42px);margin:22px 0 26px}
+.chip-lab-grid>section{display:grid;border-top:1px solid #d5d1cb}
+.chip-task{padding:18px 0;border-bottom:1px solid #d5d1cb}
+.chip-task button{margin-left:auto;flex:none;min-width:110px;padding:12px;color:#19141c;background:#e5cffb;border:0;border-radius:4px;font-size:15px;font-weight:700}
+.chip-task button:enabled:hover{background:#cfacf3}
+.chip-task button:disabled{background:#ebe9e3;color:#555057}
+.chip-tile{width:clamp(72px,7.4vw,103px);flex:none;aspect-ratio:1;background:url('/categories.webp') var(--xy,0 0)/306% 204%}
+.chip-lab-extras{display:grid;gap:12px}
+.chip-lab-extras section{padding:clamp(18px,1.7vw,26px)}
+.chip-feature{background:#211c28;color:#fff}
+.chip-feature p{color:#eee6f8}
+.chip-feature .chip-cta{background:#e4c7ff;color:#17141b}
+.chip-feature button:disabled{background:#504956;color:#f4edf9}
+.chip-resale{background:#eee9df}
+.chip-lab-extras .chip-cta{margin-top:14px;justify-content:center;padding:12px 18px}
+.chip-sandbox button:enabled:hover{text-decoration:underline;text-underline-offset:3px}
+.chip-sandbox button:focus-visible{outline:3px solid #8361c9;outline-offset:3px}
+.chip-events{margin:22px 0;padding:20px 0;background:none}
+.chip-events .chip-row{padding:12px 0;font-size:15px;color:#211c28}
+.chip-events #chip-demo-log{margin-top:14px}
+@media(max-width:920px){
+ .chip-lab-grid{grid-template-columns:1fr}
+ .chip-lab-extras{grid-template-columns:1fr 1fr}
+}
+@media(max-width:680px){
+ #chip-rewards.chip-preview .hero-panel{display:grid;grid-template-columns:59% 41%}
+ #chip-rewards.chip-preview .hero-copy{padding:20px 0 20px 16px}
+ #chip-rewards.chip-preview .chip-art{display:block}
+ .chip-preview .chip-art img{object-position:25% 10%}
+ .chip-preview .hero-copy .eyebrow{font-size:10px;letter-spacing:.065em;margin-bottom:7px}
+ .chip-preview #chip-total{font-size:clamp(32px,9vw,46px);margin-bottom:6px}
+ .chip-preview #chip-intro{font-size:13px;line-height:1.32}
+ .chip-preview #chip-actions{margin-top:9px}
+ .chip-lab-title{margin-top:16px}
+ .chip-lab-grid{margin:14px 0 18px;gap:14px}
+ .chip-task{gap:10px;padding:13px 0}
+ .chip-task button{min-width:84px;max-width:84px;padding:8px 4px;font-size:13px}
+ .chip-sandbox .chip-task h4{font-size:16px}
+ .chip-sandbox .chip-task p{font-size:12px;line-height:1.35;margin-top:4px}
+ .chip-tile{width:clamp(44px,15vw,74px)}
+ .chip-lab-extras{grid-template-columns:1fr}
+ .chip-events{padding:4px 0}
+ .chip-lab-extras .chip-cta{width:100%}
+}
+.chip-events .chip-reset{display:block;font-size:13px}
+.chip-events .chip-row strong{margin-left:auto}
+.chip-preview #chip-actions progress{appearance:none;border:0;border-radius:10px;background:#f8f0ff;overflow:hidden}
+.chip-preview #chip-actions progress::-webkit-progress-bar{background:#f8f0ff}
+.chip-preview #chip-actions progress::-webkit-progress-value{background:#2c183e}
+.chip-preview #chip-actions progress::-moz-progress-bar{background:#2c183e}
+/* Keep the floating help launcher clear of practice controls, including at high zoom. */
+body:has(.chip-preview:not([hidden])) #rack-guided-help{position:relative;inset:auto;width:fit-content;margin:0 16px 78px auto;z-index:1}
+main:has(.chip-preview:not([hidden])) #page-heading{padding:0 0 12px;margin-bottom:15px}
+main:has(.chip-preview:not([hidden])) #page-description:empty{display:none}
+@media(max-width:900px){
+ body:has(.chip-preview:not([hidden])) header{position:static}
+ body:has(.chip-preview:not([hidden])) .primary-market-nav{display:flex;overflow-x:auto;gap:2px 17px;padding-block:0;flex-wrap:wrap;justify-content:flex-start}
+ body:has(.chip-preview:not([hidden])) .primary-market-nav a{width:auto;flex:none;min-height:44px}
+ body:has(.chip-preview:not([hidden])) .primary-market-nav .chip-nav{order:-1;padding-inline:12px}
+ body:has(.chip-preview:not([hidden])) .topbar{gap:12px}
+}
+@media(max-width:360px){
+ body:has(.chip-preview:not([hidden])) .topbar h1{font-size:26px}
+ body:has(.chip-preview:not([hidden])) .header-actions{gap:10px}
+ body:has(.chip-preview:not([hidden])) .sell-link{padding-inline:8px}
+}

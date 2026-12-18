@@ -8,25 +8,180 @@ function fillChipDraft(piece, input) {
 // Browsing release only. Activate account rewards in a separate reviewed release.
 const CHIP_REWARDS_LIVE = false;
 
+// This practice ledger has no credentials or account state. A new instance is
+// used for each visit. Each action represents one fictional order or listing.
+function createChipPracticeLedger() {
+  const events = new Map();
+  function balance() {
+    return Array.from(events.values()).reduce((sum, item) => sum + item.points, 0);
+  }
+  function apply(action) {
+    if (events.has(action)) return false;
+    const add = (label, points) => events.set(action, {key: action, label, points});
+    switch (action) {
+      case 'list': add('First listing bonus', 500); break;
+      case 'buy': add('Verified purchase', 250); break;
+      case 'sell': add('First verified sale', 250); break;
+      case 'boost':
+        if (balance() < 500) return false;
+        add('Denim jacket boost', -500);
+        break;
+      case 'return':
+        if (!events.has('buy')) return false;
+        add('Sneakers returned', -events.get('buy').points);
+        break;
+      case 'refund':
+        if (!events.has('sell')) return false;
+        add('First sale refunded', -events.get('sell').points);
+        break;
+      default: return false;
+    }
+    return true;
+  }
+  return {
+    apply,
+    snapshot() {
+      return {
+        balance: balance(), used: new Set(events.keys()),
+        history: Array.from(events.values(), item => ({...item})).reverse()
+      };
+    }
+  };
+}
+
+function installPointsPreview(root, openDraft) {
+  const find = selector => root.querySelector(selector);
+  root.classList.add('chip-preview');
+  find('.hero-copy .eyebrow').textContent = '★  PRACTICE BALANCE';
+  find('#chip-actions').innerHTML = '<progress max="500" value="0" aria-label="Practice progress toward a 500 point boost"></progress>';
+  const cards = find('.chip-cards');
+  // The live pilot and all of its account controls stay out of the preview.
+  cards.hidden = true;
+  cards.insertAdjacentHTML('beforebegin', `
+    <div class="chip-sandbox">
+      <div class="chip-lab-title">
+        <h3>Try Chip Rewards</h3>
+        <button type="button" data-do="reset" class="chip-reset">Start over</button>
+      </div>
+      <p class="chip-note">Try a listing or order. Nothing is saved or posted. Practice points have no cash or crypto value.</p>
+      <div class="chip-lab-grid">
+        <section aria-label="Practice earning points">
+          <div class="chip-task">
+            <span class="chip-tile" aria-hidden="true"></span>
+            <div><h4>List a denim jacket</h4><p>One-time bonus for a listing with a photo.</p></div>
+            <button type="button" data-do="list">+500 pts</button>
+          </div>
+          <div class="chip-task">
+            <span class="chip-tile tile-footwork" aria-hidden="true"></span>
+            <div><h4>Buy $50 sneakers</h4><p>5 points per dollar after verification.</p></div>
+            <button type="button" data-do="buy">+250 pts</button>
+          </div>
+          <div class="chip-task">
+            <span class="chip-tile tile-carry" aria-hidden="true"></span>
+            <div><h4>Sell a vintage bag</h4><p>Bonus for your first verified sale.</p></div>
+            <button type="button" data-do="sell">+250 pts</button>
+          </div>
+        </section>
+        <div class="chip-lab-extras">
+          <section class="chip-feature">
+            <h4>★ Featured for a day</h4>
+            <p id="chip-demo-status" role="status"></p>
+            <button class="chip-cta" type="button" data-do="boost">Boost for 500 pts</button>
+          </section>
+          <section class="chip-resale">
+            <h4>RUN IT AGAIN.</h4>
+            <p>Ready to pass on the sneakers? Try a resale draft with the details filled in.</p>
+          </section>
+        </div>
+      </div>
+      <section class="chip-events">
+        <h4>Practice history</h4>
+        <div id="chip-demo-log"></div>
+      </section>
+    </div>`);
+  find('.chip-resale').append(openDraft);
+  const finePrint = find('#chip-private + p');
+  if (finePrint) finePrint.textContent = 'Practice only. Rewards and checkout are closed. Leaving this page resets your examples.';
+  const area = find('.chip-sandbox');
+  const action = name => area.querySelector('[data-do="' + name + '"]');
+  let ledger;
+  function render() {
+    const {balance, used, history} = ledger.snapshot();
+    const needed = Math.max(0, 500 - balance);
+    const boosted = used.has('boost');
+    find('#chip-total').textContent = balance.toLocaleString('en-US') + ' pts';
+    find('#chip-intro').textContent = boosted ? 'Sample jacket boosted for 24 hours.' :
+      needed ? needed + ' more points for a listing boost.' : 'Your sample boost is ready.';
+    find('#chip-actions progress').value = Math.max(0, Math.min(500, balance));
+    const status = find('#chip-demo-status');
+    status.textContent = boosted ? 'The denim jacket gets 24 hours in Featured in this example. The real feed stays the same.' :
+      needed ? 'Earn ' + needed + ' more points to boost the sample denim jacket.' :
+      'Use your practice points to feature a sample denim jacket for 24 hours.';
+    status.textContent += ' Balance ' + balance.toLocaleString('en-US') + ' pts.';
+    if (balance < 0) status.textContent += ' A reversal can take you below zero after a boost.';
+    action('boost').disabled = boosted || needed > 0;
+    action('boost').textContent = boosted ? 'Boost applied ✓' : 'Boost for 500 pts';
+    for (const [key, points, undo] of [
+      ['list',500], ['buy',250,'return'], ['sell',250,'refund']
+    ]) {
+      const control = action(key);
+      control.disabled = used.has(key);
+      control.textContent = used.has(undo) ? (key === 'buy' ? 'Returned' : 'Refunded') :
+        used.has(key) ? 'Done ✓' : '+' + points + ' pts';
+      const title = control.closest('.chip-task').querySelector('h4').textContent;
+      control.setAttribute('aria-label', title + ' · ' + control.textContent);
+    }
+    const log = find('#chip-demo-log');
+    log.replaceChildren();
+    if (!history.length) log.textContent = 'Try a purchase or sale above to see how returns and refunds affect your points.';
+    for (const entry of history) {
+      const row = document.createElement('div');
+      row.className = 'chip-row';
+      const amount = document.createElement('strong');
+      amount.textContent = (entry.points > 0 ? '+' : '−') + Math.abs(entry.points) + ' pts';
+      const label = document.createElement('span');
+      label.textContent = entry.label;
+      const reversal = entry.key === 'buy' ? 'return' : entry.key === 'sell' ? 'refund' : null;
+      if (reversal && !used.has(reversal)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.do = reversal;
+        button.className = 'chip-reset';
+        button.textContent = reversal === 'return' ? 'Return sneakers' : 'Refund sale';
+        label.append(button);
+      }
+      row.append(label, amount);
+      log.append(row);
+    }
+  }
+  function reset() {
+    ledger = createChipPracticeLedger();
+    render();
+  }
+  area.addEventListener('click', e => {
+    const control = e.target.closest('button[data-do]');
+    if (!control || control.disabled) return;
+    const key = control.dataset.do;
+    if (key === 'reset') return reset();
+    if (ledger.apply(key)) render();
+  });
+  reset();
+  window.addEventListener('rack-route-changed', reset);
+  window.addEventListener('pagehide', reset);
+}
+
 // Practice uses its own dialog. No listing form, account, storage or network writes.
 document.addEventListener('DOMContentLoaded', () => {
   const card = document.querySelector('#chip-rewards .chip-cards article:last-child');
   if (!card) return;
-  if (!CHIP_REWARDS_LIVE) {
-    const cards = card.parentElement.children;
-    document.getElementById('chip-intro').textContent = 'Chip Rewards is coming soon. Try a practice resale below.';
-    document.getElementById('chip-actions').replaceChildren();
-    cards[0].querySelector('p').textContent = 'Preview only. Points are not being issued yet.';
-    cards[0].querySelectorAll('p')[1].textContent = 'We’re planning rewards for giving clothes a second life. Details will be announced before launch.';
-    cards[1].querySelector('p').textContent = 'Coming soon. Use points to give a piece more visibility in Featured results.';
-  }
   const button = document.createElement('button');
   button.type = 'button';
   button.id = 'chip-try';
   button.className = 'chip-cta';
   button.textContent = 'Try RUN IT AGAIN';
-  card.querySelector('a').replaceWith(button);
-  card.insertAdjacentHTML('afterend', ` <dialog id="chip-practice" aria-labelledby="chip-practice-title">
+  if (CHIP_REWARDS_LIVE) card.querySelector('a').replaceWith(button);
+  else installPointsPreview(document.getElementById('chip-rewards'), button);
+  card.parentElement.insertAdjacentHTML('afterend', ` <dialog id="chip-practice" aria-labelledby="chip-practice-title">
  <form method="dialog">
  <p class="eyebrow">PRACTICE ONLY · NO ACCOUNT NEEDED</p>
  <h2 id="chip-practice-title">RUN IT AGAIN.</h2>
