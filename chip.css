@@ -1,0 +1,83 @@
+header .primary-market-nav{max-width:910px;grid-template-columns:repeat(6,1fr) 1.4fr}
+.chip-nav{font-weight:750;text-decoration:none}
+.chip-nav span,.chip-tag{color:#7131ad;margin-left:5px}
+.chip-tag{font-size:.74rem;display:block;margin:0 0 6px}
+.chip-hero{display:grid;grid-template-columns:49% 51%;background:#e1c5f5;border:0;min-height:0;margin:0;overflow:hidden}
+.chip-hero[hidden],#chip-rewards[hidden]{display:none}
+.chip-hero .hero-copy{padding:clamp(20px,3.2vw,48px);padding-right:0;align-self:center;z-index:1}
+.chip-hero h2{font-size:clamp(32px,5.27vw,70px);font-weight:850;line-height:.99;letter-spacing:-.065em;margin:0 0 .5em;max-width:none;color:#161419}
+.chip-hero .hero-link,#chip-actions a,.chip-cta{display:inline-flex;align-items:center;gap:18px;background:#19181b;color:white;border:0;border-radius:3px;padding:15px 20px;font-size:16px;font-weight:700;text-decoration:none;margin:0}
+.chip-art{position:relative;display:grid;align-items:end}
+.chip-art img{display:block;width:100%;height:auto;mask-image:linear-gradient(90deg,transparent,#000 14%)}
+.chip-art a{position:absolute;top:12%;left:-6%;text-align:center;transform:rotate(-10deg);font:italic bold clamp(18px,2.3vw,32px)/.98 system-ui;text-decoration:none;color:#211923;z-index:2}
+.chip-art a span{position:absolute;top:104%;left:58%;font-size:1.6em;transform:rotate(28deg)}
+#discover-relics{margin-top:26px}
+#discovery-title,#chip-private h2{font-size:clamp(24px,3vw,38px);letter-spacing:-.05em;margin:0}
+.discovery-section-label a,.chip-strip a,#chip-rewards a{font-weight:700;text-underline-offset:4px}
+.relic-category-grid .relic-category{display:block;min-height:0;padding:0;background:transparent;border:0;border-radius:0;color:#17161a}
+.relic-category-grid .relic-category:before{content:"";display:block;position:static;width:100%;height:auto;aspect-ratio:1;background:url('/categories.webp') var(--xy,0 0)/306% 204%;margin-bottom:10px}
+.tile-footwork{--xy:50% 0}.tile-carry{--xy:100% 0}.tile-shades{--xy:0 100%}.tile-details{--xy:50% 100%}
+.relic-category-grid .relic-category>*{display:none}
+.relic-category-grid .relic-category .tile-number{display:block;font-size:clamp(16px,1.8vw,24px);letter-spacing:-.04em;color:inherit;font-weight:800;text-transform:capitalize}
+.chip-strip{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:26px;background:#eae0f7;margin:28px 0}
+.chip-strip strong{font-size:clamp(20px,2.5vw,32px);letter-spacing:-.05em}
+.chip-strip em{display:inline-block;background:#17161a;color:#e4c8ff;padding:4px 10px;transform:rotate(-2deg)}
+.chip-cards{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr));margin:22px 0}
+.chip-cards article{padding:22px;background:#f0ebe5}
+.chip-cards h3{font-size:24px;letter-spacing:-.04em;margin:0}
+#chip-rewards p,#chip-intro{line-height:1.55}
+#chip-actions{margin-top:16px}
+#chip-actions progress{display:block;width:90%;accent-color:#20182a;margin-bottom:12px}
+#chip-private h2{margin:28px 0 10px}
+.chip-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid #d8d2ce;padding:15px 0}
+.chip-row span{overflow-wrap:anywhere}
+#chip-boost select{width:100%;margin-bottom:10px}
+#chip-boost button:disabled,.chip-cta:disabled{opacity:.6}
+@media(max-width:900px){
+header .primary-market-nav{grid-template-columns:repeat(3,1fr)}
+header .primary-market-nav .chip-nav{grid-column:1/-1;background:#ede4f7;min-height:36px}
+.chip-cards{grid-template-columns:1fr}
+.chip-hero .hero-copy{padding:20px 0 20px 20px}
+.chip-art a{left:-4%;top:6%}
+}
+@media(max-width:680px){
+.chip-hero{display:flex;flex-direction:column}
+.chip-hero .hero-copy{width:100%;padding:22px 18px 4px}
+.chip-hero h2{font-size:clamp(28px,9.4vw,56px);margin-bottom:16px}
+.chip-hero .hero-link{padding:12px 15px;font-size:14px}
+.chip-art{width:100%}
+.chip-art img{mask-image:none}
+.chip-art a{top:-13%;left:auto;right:10%;transform:rotate(8deg)}
+.chip-art a span{left:-56%;top:25%;transform:scaleX(-1) rotate(20deg)}
+.chip-strip{padding:18px}
+.chip-strip em{margin-top:8px}
+#discover-relics .discovery-section-label{margin:18px 0 12px}
+#discover-relics .relic-category-grid{grid-template-columns:repeat(6,1fr);gap:14px 8px}
+.relic-category-grid .relic-category{grid-column:span 2}
+.relic-category-grid .relic-category:nth-child(n+4){grid-column:span 3}
+#chip-rewards .chip-art{display:none}
+#chip-rewards .hero-copy{padding:22px}
+}
+@media(min-width:1050px){
+ header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+ header .topbar{grid-column:1/-1;padding:16px 0 10px}
+ header .primary-market-nav{margin:0;padding:2px 0 8px}
+ header .more-market-nav{margin:0 0 6px}
+ header .more-market-nav[open]{grid-column:1/-1}
+}
+.chip-strip strong a{text-decoration:none}
+.chip-strip strong a:hover em{text-decoration:underline}
+#chip-practice{width:min(520px,94vw);max-height:90dvh;border:0;border-radius:6px;padding:clamp(16px,4vw,30px);background:#faf9f6;color:#19181b}
+#chip-practice::backdrop{background:rgba(23,15,37,.62)}
+#chip-practice h2{font-size:32px;letter-spacing:-.055em;margin:10px 0}
+#chip-practice p{font-size:14px;margin:8px 0 14px}
+#chip-practice .eyebrow{font-size:11px;font-weight:bold;letter-spacing:1px}
+#chip-example{display:flex;align-items:center;background:#ecddfc;gap:12px;padding-right:10px}
+#chip-example p{margin:0}
+.chip-shoe{width:26%;aspect-ratio:1;background:url('/categories.webp') 50% 0/306% 204%}
+.chip-fields{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr));margin:15px 0}
+.chip-fields label{display:grid;font-size:13px;gap:5px;font-weight:700}
+.chip-fields input,.chip-fields select{min-width:0;max-width:100%;padding:10px 6px;border:1px solid #999;background:white;font:16px sans-serif}
+.chip-fields input[readonly]{background:#f1ede8;border-color:#ded9d3}
+#chip-practice button{width:100%;justify-content:center}
+@media(max-width:500px){.chip-fields label:first-child,.chip-fields label:last-child{grid-column:1/-1}}
