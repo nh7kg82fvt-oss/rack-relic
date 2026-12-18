@@ -1,4 +1,5 @@
 {
+  "outputDirectory": ".",
   "trailingSlash": false,
   "rewrites": [
     { "source": "/rewards", "destination": "/index.html" },
