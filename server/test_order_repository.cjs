@@ -12,6 +12,9 @@ const adminWork=require('./admin_work_data.cjs');
 const {createCommandOwnerSessionReader,OwnerSessionError}=require('./command_owner_session_reader.cjs');
 const reserveRead=require('../test-reserve-read.js');
 class ReserveReadMissing extends Error{}
+class SellerConsentPending extends Error{
+ constructor(orderId){super('Waiting for seller approval');this.orderId=orderId;}
+}
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 class OrderServiceUnavailable extends Error{}
 class OrderAccessDenied extends Error{}
@@ -32,6 +35,11 @@ function createTestOrderRepository({projectUrl,serviceKey,fetchImpl=globalThis.f
   const age=response.headers?.get('age');if((age!==null&&age!==undefined&&(!/^\d+$/.test(age)||Number(age)>0))||['x-vercel-cache','cf-cache-status'].some(k=>['HIT','STALE','UPDATING'].includes((response.headers?.get(k)||'').toUpperCase())))throw new OrderServiceUnavailable('Cached order authority rejected');
   if(!response.ok){
    if(authorization&&[401,403].includes(response.status))throw new OrderAccessDenied('Sign in required');
+   if(path==='/rest/v1/rpc/rr_test_dispatch_checkout'&&response.status===400){
+    let e;try{e=await response.json();}catch{}
+    if(e?.code==='RR001'&&e.message==='Seller cost acceptance required before checkout dispatch'
+      &&typeof body?.p_order==='string'&&UUID.test(body.p_order))throw new SellerConsentPending(body.p_order);
+   }
    if(path==='/rest/v1/rpc/rr_test_admin_reserve_overview'&&[400,404].includes(response.status)){
     let e;try{e=await response.json();}catch{}
     if(['PGRST202','42883','42P01','42703'].includes(e?.code))throw new ReserveReadMissing('Reserve read schema missing');
@@ -271,4 +279,4 @@ function createTestOrderRepository({projectUrl,serviceKey,fetchImpl=globalThis.f
   }
  });
 }
-module.exports={createTestOrderRepository,OrderServiceUnavailable,OrderAccessDenied};
+module.exports={createTestOrderRepository,OrderServiceUnavailable,OrderAccessDenied,SellerConsentPending};

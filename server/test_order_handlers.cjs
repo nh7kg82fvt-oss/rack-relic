@@ -1,6 +1,6 @@
 'use strict';
 const {CheckoutPending,CheckoutRateLimited}=require('./test_checkout_service.cjs');
-const {OrderAccessDenied,OrderServiceUnavailable}=require('./test_order_repository.cjs');
+const {OrderAccessDenied,OrderServiceUnavailable,SellerConsentPending}=require('./test_order_repository.cjs');
 const HEADERS={'Cache-Control':'private, no-store, max-age=0','CDN-Cache-Control':'no-store','Vercel-CDN-Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8','X-Content-Type-Options':'nosniff'};
 function send(res,status,data){for(const [k,v] of Object.entries(HEADERS))res.setHeader(k,v);res.statusCode=status;res.end(JSON.stringify(data));}
 // No public Vercel routes are added by these factories. Explicit enablement is
@@ -40,6 +40,10 @@ function createTestCheckoutHandler({checkout,enabled=false}={}){
    const result=await checkout.start({authorization:req.headers?.authorization,orderId:body.orderId,listingId:body.listingId,to:body.to});
    send(res,200,result);
   }catch(e){
+   if(e instanceof SellerConsentPending){
+    send(res,409,{test:true,state:'awaiting_seller_approval',orderId:e.orderId,
+     error:'Waiting for the seller to approve the costs. Resume this saved order after approval.'});return;
+   }
    if(e instanceof CheckoutRateLimited){res.setHeader('Retry-After',String(e.retryAfter));send(res,429,{error:'Too many test checkout attempts. Please wait before trying this saved order again.'});return;}
    const status=e instanceof OrderAccessDenied?401:e instanceof CheckoutPending?409:503;
    send(res,status,{error:status===401?'Sign in required':status===409?'Checkout pending; do not start another order':'Test checkout unavailable; check this order before retrying'});
