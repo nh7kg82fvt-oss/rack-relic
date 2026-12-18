@@ -63,6 +63,10 @@ For a fresh read-only check, run `node scripts/simulate-chip-order.cjs` with `js
 
 A full reversal removes eligibility and reverses purchase points, even after spending. A negative balance prevents boosts until the member has 500 points again. RUN IT AGAIN uses only the buyer’s current eligible title, size, category and brand. The buyer must add fresh photos and details before saving a private draft.
 
+The test ledger keeps the original seller bonus in history. A refund of the last qualifying sale adds a separate −250 entry. A new qualifying sale can earn the bonus again. Neither retries nor multiple eligible sales stack the bonus. The private preview also distinguishes saved drafts from published listings and explains which rewards are samples.
+
+The scripts target an empty disposable database. The test schema rejects deletion of accounts with a delivery history to protect the other member's records. Design and test a way to close accounts and remove identifying details while retaining necessary ledger records before any member pilot. An installed version of the old schema would require a separate migration and reconciliation.
+
 ## Delivery events in the test database
 
 The browsing site has no trusted order-completion source. Leave the ledger disconnected. The internal functions in `20261218000200_chip_delivery_events.sql` use the private schema created by `20261218000100_chip_rewards.sql`. No external role is newly granted access. Browser users cannot call the writers or read the event tables. No browser, checkout estimate, tracking message, manual sold flag or rehearsal can verify a delivery.

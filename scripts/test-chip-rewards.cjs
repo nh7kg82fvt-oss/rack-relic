@@ -43,7 +43,8 @@ test('Chip points in disposable PostgreSQL', async t => {
   async function scenario(title, fn) {
     await t.test(title, async () => {
       await run(`reset role;
-        truncate public.listings,rack_chip.bonuses,rack_chip.boosts,rack_chip.deliveries,rack_chip.delivery_voids;
+        truncate public.listings,rack_chip.bonuses,rack_chip.boosts,rack_chip.deliveries,
+          rack_chip.delivery_voids,rack_chip.sale_bonus_events;
         insert into public.listings values
           ('${id}','${buyer}','sold','active','test','First'),
           ('${id2}','${buyer}','published','hidden','test','Second');`);
@@ -57,6 +58,8 @@ test('Chip points in disposable PostgreSQL', async t => {
       await run('set role '+role);
       await assert.rejects(run('select * from rack_chip.deliveries'),/permission denied/);
       await assert.rejects(run('select * from rack_chip.delivery_voids'),/permission denied/);
+      await assert.rejects(run('select * from rack_chip.sale_bonus_events'),/permission denied/);
+      await assert.rejects(run("insert into rack_chip.sale_bonus_events values ('x',250,now())"),/permission denied/);
       await assert.rejects(record(),/permission denied/);
       await assert.rejects(reverse(),/permission denied/);
     }
@@ -141,6 +144,90 @@ test('Chip points in disposable PostgreSQL', async t => {
     await reverse('line-2');
     await signIn(seller);
     assert.equal((await account()).balance,0);
+  });
+
+  await scenario('seller keeps the original bonus date, reversal and requalification in order', async () => {
+    await record();
+    await signIn(seller);
+    const original = (await account()).history;
+    assert.equal(original.length,1);
+    assert.equal(original[0].label,'First verified sale');
+    assert.equal(Date.parse(original[0].at), Date.parse(line.eligible));
+    await run('reset role');
+    await record({key:'newer',eligible:'2026-01-20T00:00:00Z'});
+    await record({key:'older',eligible:'2026-01-10T00:00:00Z'});
+    await signIn(seller);
+    assert.deepEqual((await account()).history, original);
+    await run('reset role');
+    await reverse(line.key,'return');
+    await reverse('older','refund');
+    await signIn(seller);
+    assert.deepEqual((await account()).history, original);
+    await run('reset role');
+    assert.equal(await reverse('newer','dispute'),'voided');
+    assert.equal(await reverse('newer','refund'),'duplicate');
+    assert.equal(await record({key:'newer'}),'voided');
+    await signIn(seller);
+    const reversed = await account();
+    assert.equal(reversed.balance,0);
+    assert.deepEqual(reversed.history.slice(1),original);
+    assert.equal(reversed.history[0].label,'Sale bonus reversed');
+    assert.equal(reversed.history[0].points,-250);
+    await run('reset role');
+    // The newly received line's eligibility predates the reversal.
+    assert.equal(await record({key:'late'}),'recorded');
+    assert.equal(await record({key:'late'}),'duplicate');
+    await signIn(seller);
+    const restored = await account();
+    assert.equal(restored.balance,250);
+    assert.deepEqual(restored.history.slice(1),reversed.history);
+    assert.deepEqual(restored.history.map(e=>e.points),[250,-250,250]);
+    assert.equal(restored.history[0].label,'First verified sale');
+    assert.ok(Date.parse(restored.history[0].at)>=Date.parse(reversed.history[0].at));
+    assert.ok(restored.history.every(e=>Object.keys(e).sort().join(',')==='at,label,points'));
+    await signIn(buyer);
+    assert.equal((await account()).balance,500);
+    assert.ok((await account()).history.every(e=>!e.label.includes('sale')));
+    await run('reset role');
+    await assert.rejects(run('update rack_chip.sale_bonus_events set posted_at=now()'),/append-only/);
+    await assert.rejects(run('delete from rack_chip.sale_bonus_events'),/append-only/);
+    await reverse('late');
+    await signIn(seller);
+    const final = await account();
+    assert.equal(final.balance,0);
+    assert.deepEqual(final.history.slice(1),restored.history);
+    assert.equal(final.history[0].points,-250);
+  });
+
+  await scenario('a batch of delivery rows or voids still posts only one seller transition', async () => {
+    await run(`insert into rack_chip.deliveries
+      (order_line,buyer,seller,item_cents,title,brand,size,category,verified_at,delivered_at)
+      select k::text,'${buyer}','${seller}',5000,'Sneaker','R','9','Sneakers',now(),now()
+      from generate_series(1,2) k`);
+    await signIn(seller);
+    assert.deepEqual((await account()).history.map(e=>e.points),[250]);
+    await run('reset role; update rack_chip.deliveries set voided_at=now()');
+    await signIn(seller);
+    assert.deepEqual((await account()).history.map(e=>e.points),[-250,250]);
+    assert.equal((await account()).balance,0);
+  });
+
+  await scenario('account removal cannot silently delete a counterparty’s points or order history', async () => {
+    await record();
+    await record({key:'refunded'});
+    await reverse('refunded');
+    await signIn(buyer);
+    const beforeBuyer = await account();
+    await signIn(seller);
+    const beforeSeller = await account();
+    await run('reset role');
+    for (const member of [buyer,seller]) {
+      await assert.rejects(first('delete from auth.users where id=$1',[member]),/foreign key constraint/);
+    }
+    await signIn(buyer);
+    assert.deepEqual(await account(),beforeBuyer);
+    await signIn(seller);
+    assert.deepEqual(await account(),beforeSeller);
   });
 
   await scenario('refund after boost reverses once, clears relist and blocks spending', async () => {
