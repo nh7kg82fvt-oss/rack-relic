@@ -119,7 +119,7 @@ header .primary-market-nav .chip-nav{grid-column:1/-1;background:#ede4f7;min-hei
 .chip-coin{display:grid;place-items:center;border-radius:50%;width:48px;height:48px;transform:rotate(12deg);background:linear-gradient(145deg,#fff2a3,#ffc650 60%,#ffad24);border:2px solid #e9a221;box-shadow:inset 0 0 0 3px #ffe890,inset 0 0 0 4px #d5881c,2px 2px 0 #a5621b;color:#28202a;font:italic 1000 27px/1 Arial,sans-serif}
 .chip-token .chip-coin{position:absolute;right:10%;top:35%;transform:rotate(14deg) scale(1.3);z-index:-1}
 .chip-overview section button{display:flex;align-items:center;gap:9px;margin-top:auto;text-underline-offset:4px}
-.chip-overview section button span{font-size:18px}
+.chip-overview section button span[aria-hidden]{font-size:18px}
 .chip-hold{background:#faebc6;color:#352814}
 #chip-pending-tokens{font-size:14px;font-weight:700}
 .chip-events{scroll-margin-top:150px}
@@ -225,7 +225,7 @@ header .primary-market-nav .chip-nav{grid-column:1/-1;background:#ede4f7;min-hei
 }
 @media(max-width:369px){
  .chip-overview section{padding:12px 9px 3px}
- .chip-overview section button span{display:none}
+ .chip-overview section button span[aria-hidden]{display:none}
  .chip-token .chip-coin{right:0;top:27%;transform:rotate(14deg) scale(.68)}
  .chip-overview .hero-copy .eyebrow,.chip-overview section h2{font-size:11px}
  .chip-roles button{padding:6px 12px}
@@ -249,4 +249,24 @@ main:has(.chip-preview:not([hidden])) #page-description:empty{display:none}
  body:has(.chip-preview:not([hidden])) .topbar h1{font-size:26px}
  body:has(.chip-preview:not([hidden])) .header-actions{gap:10px}
  body:has(.chip-preview:not([hidden])) .sell-link{padding-inline:8px}
+}
+
+/* Read-only replay of the sneaker simulation. The verified credit stays visible. */
+.chip-token.chip-projection .chip-credit{order:2;margin:0 0 5px;color:#e8d9f5;font-size:14px}
+.chip-token.chip-projection #chip-tokens{display:inline;margin:0;font-size:inherit;letter-spacing:0}
+.chip-token.chip-projection button{min-height:30px;color:#ffe08e;margin:0}
+.chip-token.chip-projection #chip-projected{margin-bottom:2px}
+.chip-token.chip-projection .chip-coin{top:29%}
+.chip-entry[data-status="Simulated"] .chip-value small{color:#6e3894}
+.chip-replay .chip-order-story{display:flex;align-items:center;background:#eee6f7;padding:15px 18px;gap:14px;border-radius:9px;margin:15px 0}
+.chip-order-story strong{font-size:18px;letter-spacing:-.025em}
+#chip-rewards .chip-order-story p{font-size:14px;line-height:1.4;margin-top:4px;color:#493755}
+.chip-replay .chip-body{display:block;margin:18px 0}
+.chip-replay .chip-sandbox{max-width:1050px;margin:auto}
+@media(max-width:740px){
+ .chip-token.chip-projection .chip-credit{font-size:12px;margin-bottom:9px}
+ .chip-token.chip-projection button{min-height:34px}
+ .chip-replay .chip-order-story{padding:12px;gap:10px}
+ .chip-order-story strong{font-size:16px}
+ #chip-rewards .chip-order-story p{font-size:13px}
 }

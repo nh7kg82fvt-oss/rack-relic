@@ -17,6 +17,19 @@ Open the protected deployment at `/rewards`. The Buyer and Seller buttons switch
 - The opening 50 per profile comes from the separate December 18 QA receipt linked below. The hosted order can add 50 per profile once. Both receipts refer to the same two test recipients and mint, with different signatures. Simulations never increase this total.
 - **Reset points** or leaving the page restores both practice ledgers. No customer data is stored. Resetting or returning before a queued order submits clears that queue. An already submitted or finalized transfer remains independent of local practice changes.
 
+## Replay the $50 order without sending anything
+
+Open the protected deployment directly at `/rewards?replay=sneakers-01`. Switch between the buyer and seller, filter history or expand a transaction. This snapshot has no order controls, no rewards API calls and no customer data. The top card shows the simulated total and the earlier confirmed amount separately. Only confirmed transfers have Explorer receipts. The snapshot stays fixed even if the separate preview transaction is later used.
+
+| Sample customer | Available points | Pending points | Test $RUNIT confirmed in this snapshot | Simulated total |
+| --- | ---: | ---: | ---: | ---: |
+| Buyer | 570 | 180 | 50 | 100 |
+| Seller | 750 | 0 | 50 | 100 |
+
+The buyer earns 250 points on the sneakers at 5 per dollar. The seller earns a single 250-point first-sale bonus. The bag is still on hold and can no longer earn a duplicate first-sale bonus. Chip points stay off-chain.
+
+For a fresh read-only check, run `node scripts/simulate-chip-order.cjs` with `jsdom` 26.1.0, `@solana/web3.js` 1.98.4 and `@solana/spl-token` 0.4.14 available locally. The script clicks the local practice button in memory and invokes Devnet's simulator with two unsigned test transfers. It checks the network, mint, recipients, projected balances and unchanged account balances. It cannot sign or broadcast. It excludes signing, the hosted nonce, and checkout. It stops if the original test balances have changed. The December 18 check at Devnet slot 534370991 projected 100 tokens per recipient with 50 actually held by each before and after.
+
 ## Try the connected preview
 
 1. Open the protected preview for the `chip-rewards-practice-and-reversals` branch and go to `/rewards`. Use the deployment URL. Confirm the Solana Devnet message appears below the sneaker example.

@@ -10,8 +10,8 @@ const markup = fs.readFileSync(require.resolve('../index.html'),'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const ready = {network:'devnet',order:'sneakers-01',mode:'transfer',status:'ready'};
 const paid = {...ready,status:'finalized',buyer:50,seller:50,signature:'3'.repeat(88)};
-async function preview(t, replies) {
-  const dom = new JSDOM(markup, {url:'https://dashboard-test.vercel.app/rewards',runScripts:'outside-only'});
+async function preview(t, replies, query = '') {
+  const dom = new JSDOM(markup, {url:'https://dashboard-test.vercel.app/rewards' + query,runScripts:'outside-only'});
   const {window} = dom;
   t.after(() => window.close());
   const calls = [];
@@ -107,4 +107,44 @@ test('one mock order, two pending credits, then a single receipt per customer', 
   click('buy');
   await tick();
   assert.deepEqual(calls.map(([,method]) => method), ['GET','POST','GET']);
+});
+
+
+test('the read-only sneaker replay shows both profiles without fetching or crediting an order', async t => {
+  const {select, $, calls,counts} = await preview(t,[],'?replay=sneakers-01&buyer=999');
+  assert.equal($('.chip-practice-area').hidden,true);
+  assert.equal($('#chip-devnet').hidden,true);
+  for (const role of ['buyer','seller']) {
+    select(role);
+    counts(role === 'buyer' ? 570 : 750,role === 'buyer' ? 180 : 0,50);
+    assert.equal($('#chip-projected').textContent,'100');
+    assert.equal($('#chip-token-action').textContent,'Simulated total');
+    assert.equal($('[data-key="projection"]').dataset.status,'Simulated');
+    assert.equal($('[data-key="projection"] a'),null);
+    assert.equal($('[data-key="opening"]').dataset.status,'Confirmed');
+    $('[data-filter="tokens"]').click();
+    assert.equal($('#chip-demo-log').children.length,2);
+    $('[data-filter="all"]').click();
+    $('[data-do="reset"]').click();
+    $('[data-do="buy"]').click();
+    assert.equal($('#chip-projected').textContent,'100');
+  }
+  assert.deepEqual(calls,[]);
+});
+
+test('an interactive simulation has no receipt and never changes the confirmed amount', async t => {
+  const sim = {...ready,mode:'simulation'};
+  const {select,click,$,counts} = await preview(t,[sim,{...sim,status:'simulated',buyer:50,seller:50}]);
+  click('buy');
+  await tick();
+  counts(570,180,50);
+  assert.equal($('#chip-projected').textContent,'100');
+  assert.equal($('[data-key="projection"] a'),null);
+  select('seller');
+  counts(750,0,50);
+  select('buyer');
+  click('return');
+  counts(320,180,50);
+  assert.equal($('#chip-projected').hidden,true);
+  assert.equal($('[data-key="projection"]'),null);
 });

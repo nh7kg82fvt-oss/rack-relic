@@ -96,8 +96,9 @@ function createChipPracticeLedger(profile = 'solo') {
 // exercise. The earlier QA run and hosted order have distinct signatures.
 const CHIP_OPENING_RECEIPT = 'nYMqo2ZLDPsYP6rwitvsUEgFJ5WuHfbU6Gh43speryeGBK7DXr1BCZ9vvtwrkCwnGUaM8Evz5cWz4KQ2yWT3i8P';
 function createChipDashboard() {
-  let ledgers, confirmed, waiting = false, interrupted = false;
+  let ledgers, confirmed, waiting = false, interrupted = false, simulated = false;
   function reset() {
+    simulated = false;
     ledgers = {buyer:createChipPracticeLedger('buyer'), seller:createChipPracticeLedger('seller')};
   }
   reset();
@@ -115,6 +116,7 @@ function createChipDashboard() {
     if (confirmed) return;
     interrupted = state === 'unavailable';
     if (interrupted) return; // A failed recheck cannot erase the last known pending credit.
+    simulated = mode === 'simulation' && state === 'simulated';
     waiting = mode === 'transfer' && state === 'pending';
     if (mode === 'transfer' && state === 'finalized' && signature !== CHIP_OPENING_RECEIPT &&
         typeof signature === 'string' && /^[1-9A-HJ-NP-Za-km-z]{87,88}$/.test(signature)) confirmed = signature;
@@ -128,6 +130,11 @@ function createChipDashboard() {
     history.push(prior);
     if (hold) history.push(hold);
     history.push(opening);
+    // Projections have no receipt and never count as earned or pending.
+    const projectedBonus = simulated && used.has('buy') && !used.has('return') ? 50 : 0;
+    if (projectedBonus) history.unshift({key:'projection', label:'Court sneakers', item:'token',
+      tokens:projectedBonus, simulated:true, at:'$50 test order',
+      note:'The Devnet simulation added 50 test $RUNIT to this example. No transfer was submitted.'});
     if (waiting || confirmed) history.unshift({key:'transfer', label:'Sneakers · Devnet', item:'token',
       tokens:50, signature:confirmed, pending:waiting, at:'Preview order',
       note:interrupted ? 'Last seen pending. Check the test connection again to verify the result.' :
@@ -136,7 +143,8 @@ function createChipDashboard() {
     return {
       balance, used, history,
       pending:history.reduce((sum, row) => sum + (row.pending ? row.points || 0 : 0), 0),
-      tokens:history.reduce((sum, row) => sum + (row.pending ? 0 : row.tokens || 0), 0),
+      tokens:history.reduce((sum, row) => sum + (row.pending || row.simulated ? 0 : row.tokens || 0), 0),
+      projectedBonus,
       pendingTokens:waiting ? 50 : 0
     };
   }
@@ -145,10 +153,13 @@ function createChipDashboard() {
 
 // The preview server owns the order, amount and both test accounts. Never
 // accept these from a form, URL, customer profile or browser wallet.
+function isChipReplay() {
+  return /[?&]replay=sneakers-01(?:&|$)/.test(location.search);
+}
 function installChipDevnet(panel, notify = () => {}) {
   if (CHIP_REWARDS_LIVE || location.protocol !== 'https:' ||
       !location.hostname.endsWith('.vercel.app')) return;
-  const active = () => /^\/rewards\/?$/.test(location.pathname);
+  const active = () => /^\/rewards\/?$/.test(location.pathname) && !isChipReplay();
   const message = panel.querySelector('[role="status"]');
   const check = panel.querySelector('button');
   const link = panel.querySelector('a');
@@ -244,6 +255,10 @@ function installChipDevnet(panel, notify = () => {}) {
 function installPointsPreview(root, openDraft) {
   const find = selector => root.querySelector(selector);
   const model = createChipDashboard();
+  // A replay is a fixed, read-only snapshot for this document. Never
+  // initialize a connection, send an order or accept URL-supplied amounts.
+  const replay = /^\/rewards\/?$/.test(location.pathname) && isChipReplay();
+  if (replay) root.classList.add('chip-replay');
   let role = 'buyer', filter = 'all';
   root.classList.add('chip-preview');
   find('.hero-copy .eyebrow').textContent = '★  Chip points';
@@ -263,9 +278,10 @@ function installPointsPreview(root, openDraft) {
       <div class="chip-overview">
         <section class="chip-token" aria-labelledby="chip-token-label">
           <h2 id="chip-token-label">Test $RUNIT</h2>
-          <strong id="chip-tokens"></strong>
+          <strong id="chip-projected" hidden></strong>
+          <div class="chip-credit"><strong id="chip-tokens"></strong><span id="chip-confirmed-label" hidden> confirmed</span></div>
           <span class="chip-coin" aria-hidden="true">R</span>
-          <button type="button" data-show="tokens">Devnet receipts <span aria-hidden="true">↓</span></button>
+          <button type="button" data-show="tokens"><span id="chip-token-action">Devnet receipts</span> <span aria-hidden="true">↓</span></button>
         </section>
         <section class="chip-hold" aria-labelledby="chip-hold-label">
           <h2 id="chip-hold-label"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2"/></svg> Pending</h2>
@@ -273,6 +289,10 @@ function installPointsPreview(root, openDraft) {
           <span id="chip-pending-tokens" hidden></span>
           <button type="button" data-show="pending">View pending <span aria-hidden="true">↓</span></button>
         </section>
+      </div>
+      <div class="chip-order-story" hidden>
+        <span class="chip-tile tile-footwork" aria-hidden="true"></span>
+        <div><strong id="chip-story-title"></strong><p id="chip-story-note"></p></div>
       </div>
       <div class="chip-body">
         <section class="chip-events" aria-labelledby="chip-history-title">
@@ -337,10 +357,18 @@ function installPointsPreview(root, openDraft) {
       </div>
     </div>`);
   const area = find('.chip-sandbox');
+  if (replay) {
+    find('.chip-practice-area').hidden = true;
+    find('.chip-shortcut').hidden = true;
+    find('.chip-toolbar .chip-test').textContent = 'Test replay';
+    find('.chip-toolbar span').textContent = 'No money or tokens moved';
+    find('.chip-order-story').hidden = false;
+  }
   find('.chip-overview').prepend(find('.chip-hero'));
   find('.chip-resale').append(openDraft);
   const finePrint = find('#chip-private + p');
   if (finePrint) finePrint.textContent = 'Practice points reset when you leave. Test $RUNIT shows confirmed Devnet rewards for these sample accounts. Points can’t be converted to tokens. Customer rewards and checkout are closed.';
+  if (replay && finePrint) finePrint.textContent = 'This replay uses sample accounts. Chip points stay inside Rack Relic. Only the earlier test credit has a receipt on Solana Devnet.';
   const action = name => find('[data-do="' + name + '"]');
   const log = find('#chip-demo-log');
   const items = {
@@ -363,7 +391,7 @@ function installPointsPreview(root, openDraft) {
     const title = node('span','chip-line');
     title.append(node('strong','', row.tokens ? row.label : name), node('small','',row.tokens ? 'Test $RUNIT' : row.label));
     const amount = row.tokens || row.points;
-    const status = row.pending ? 'Pending' : row.key === 'hold' ? 'On hold' : row.key === 'cancel' ? 'Canceled' :
+    const status = row.simulated ? 'Simulated' : row.pending ? 'Pending' : row.key === 'hold' ? 'On hold' : row.key === 'cancel' ? 'Canceled' :
       row.key === 'boost' ? 'Spent' : ['return','refund'].includes(row.key) ? 'Reversed' :
       row.tokens ? 'Confirmed' : amount === 0 ? 'No change' : 'Earned';
     const value = node('span','chip-value');
@@ -403,7 +431,7 @@ function installPointsPreview(root, openDraft) {
       button.setAttribute('aria-pressed', button.dataset.filter === filter);
     }
     find('#chip-announcement').textContent = role + ' · ' + data.balance + ' points, ' + data.tokens +
-      ' test $RUNIT, ' + data.pending + ' pending points, ' + data.pendingTokens + ' pending test $RUNIT. ' +
+      ' confirmed test $RUNIT, ' + data.projectedBonus + ' simulated test $RUNIT, ' + data.pending + ' pending points, ' + data.pendingTokens + ' pending test $RUNIT. ' +
       rows.length + ' transactions shown.';
   }
   function render() {
@@ -417,6 +445,17 @@ function installPointsPreview(root, openDraft) {
     }
     find('#chip-total').textContent = balance.toLocaleString('en-US') + ' pts';
     find('#chip-tokens').textContent = tokens;
+    const projection = data.projectedBonus > 0;
+    find('.chip-token').classList.toggle('chip-projection',projection);
+    find('#chip-projected').hidden = find('#chip-confirmed-label').hidden = !projection;
+    find('#chip-projected').textContent = projection ? tokens + data.projectedBonus : '';
+    find('#chip-token-action').textContent = projection ? 'Simulated total' : 'Devnet receipts';
+    if (replay) {
+      find('#chip-story-title').textContent = buyer ? 'You bought $50 sneakers' : 'You sold $50 sneakers';
+      find('#chip-story-note').textContent = buyer ?
+        'You earned 250 points at 5 per dollar. The 180 pending points are for the vintage bag.' :
+        'You earned 250 points for your first verified sale. The vintage bag won’t earn a second bonus.';
+    }
     find('#chip-pending').textContent = pending + ' pts';
     find('#chip-pending-tokens').hidden = !pendingTokens;
     find('#chip-pending-tokens').textContent = pendingTokens + ' test $RUNIT';
@@ -451,13 +490,17 @@ function installPointsPreview(root, openDraft) {
   function reset() {
     purchase?.clearQueue();
     model.reset();
+    if (replay) {
+      model.apply('buyer','buy');
+      model.setOrder({mode:'simulation',state:'simulated'});
+    }
     filter = 'all';
     log.replaceChildren();
     find('#chip-result').textContent = 'Practice orders update both sample accounts.';
     render();
   }
   reset();
-  purchase = installChipDevnet(find('#chip-devnet'), result => {
+  if (!replay) purchase = installChipDevnet(find('#chip-devnet'), result => {
     model.setOrder(result);
     render();
   });
@@ -483,6 +526,8 @@ function installPointsPreview(root, openDraft) {
         target.focus({preventScroll:true});
         target.scrollIntoView({block:'center'});
       }
+    } else if (replay) {
+      return;
     } else if (key === 'reset') {
       reset();
     } else if (key && model.apply(role, key)) {
