@@ -3,6 +3,7 @@ Disallow: /api/
 Disallow: /demo/
 Disallow: /listing/
 Disallow: /account
+Disallow: /rewards
 Disallow: /messages
 Disallow: /drafts
 Disallow: /reports

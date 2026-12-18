@@ -1,0 +1,53 @@
+// Run against disposable PostgreSQL only: npm install --no-save @electric-sql/pglite
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+test('Chip points and verified relisting snapshots', async () => {
+ const {PGlite} = require('@electric-sql/pglite');
+ const db = new PGlite();
+ const a = '00000000-0000-4000-8000-000000000001';
+ const b = '00000000-0000-4000-8000-000000000002';
+ const id = '00000000-0000-4000-8000-000000000003';
+ const id2 = '00000000-0000-4000-8000-000000000004';
+ const run = s=>db.exec(s);
+ const first = async s=>(await db.query(s)).rows[0];
+ const account = async (action='view',target=null)=>(await db.query('select public.chip_account($1,$2) as data',[action,target])).rows[0].data;
+ try {
+  await run(`create role anon;create role authenticated;create schema auth;
+    create table auth.users(id uuid primary key);
+    insert into auth.users values ('${a}'),('${b}');
+    create function auth.uid() returns uuid language sql as $$select current_setting('test.uid')::uuid$$;
+    create table public.listings(id uuid primary key,seller_id uuid,status text,moderation_status text,photo_path text,title text,created_at timestamptz default now());
+    insert into public.listings values ('${id}','${a}','sold','active','test','First'),('${id2}','${a}','published','hidden','test','Second');`);
+  await run(fs.readFileSync(path.resolve(__dirname,'../supabase/migrations/20261218000100_chip_rewards.sql'),'utf8'));
+  await run(`set test.uid='${a}';set role anon`);
+  await assert.rejects(account(),/permission denied/);
+  await run('set role authenticated');
+  await assert.rejects(run('select * from rack_chip.deliveries'),/permission denied/);
+  assert.equal((await account('claim')).balance,0);
+  await run("reset role;update public.listings set status='published';set role authenticated");
+  assert.equal((await account('claim')).balance,500);
+  assert.equal((await account('claim')).balance,500);
+  await assert.rejects(account('boost',id2));
+  assert.equal((await account('boost',id)).balance,0);
+  assert.equal((await first('select * from chip_featured()')).listing_id,id);
+  await run(`reset role;update public.listings set moderation_status='active';set role authenticated`);
+  await assert.rejects(account('boost',id2));
+  await run(`reset role;insert into rack_chip.deliveries values('line-1','${a}','${b}',10000,'Court sneakers','R','9','Sneakers',now(),null);set role authenticated`);
+  const data=await account();
+  assert.equal(data.balance,500);
+  assert.deepEqual(data.purchases,[{title:'Court sneakers',brand:'R',size:'9',category:'Sneakers'}]);
+  await assert.rejects(account('boost',id));
+  await run(`set test.uid='${b}'`);
+  assert.equal((await account()).balance,250);
+  assert.deepEqual((await account()).purchases,[]);
+  assert.deepEqual((await account()).listings,[]);
+  await run(`reset role;update rack_chip.deliveries set voided_at=now();update rack_chip.boosts set started_at=now()-interval '25 hours';set role authenticated`);
+  assert.equal((await account()).balance,0);
+  assert.equal(await first('select * from chip_featured()'),undefined);
+  await run(`set test.uid='${a}'`);
+  assert.equal((await account()).balance,0);
+  assert.deepEqual((await account()).purchases,[]);
+ } finally { await db.close(); }
+});
