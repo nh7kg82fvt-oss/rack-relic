@@ -3,7 +3,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {CURRENT_FEE_POLICY:V3,PREVIOUS_FEE_POLICY:V2,LEGACY_FEE_POLICY:V1,feePolicy,buyerFee}=require('../server/fee_policy.cjs');
 const {buildTestCheckout,createStripeTestCheckoutClient}=require('../server/marketplace_test_checkout.cjs');
 const {createSellerCostDisclosure,assessSellerCostAllocation}=require('../server/seller_cost_allocation.cjs');
-const {createTestQuoteService}=require('../server/test_checkout_service.cjs');
+const {createTestQuoteService,createTestCheckoutService}=require('../server/test_checkout_service.cjs');
 const {destinationHash}=require('../server/stripe_test_tax.cjs');
 const NOW=Date.now(),O='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',S='33333333-3333-4333-8333-333333333333',L='44444444-4444-4444-8444-444444444444',P='55555555-5555-4555-8555-555555555555';
 const UPDATED='2026-11-18T00:00:00Z',address={line1:'400 Broad St',city:'Seattle',state:'WA',postal_code:'98109',country:'US'};
@@ -45,8 +45,32 @@ test('fee relabelling and a missing fixed component are rejected before any simu
 });
 test('quote loader carries the reservation fee version and new base into the Tax port',async()=>{
  let captured;const service=createTestQuoteService({clock:()=>NOW,shipping:{quote:async()=>({test:true,rates:[{test:true,id:'a'.repeat(32),currency:'USD',amountCents:500}]})},tax:{quote:async i=>{captured=i;return input(V3).taxQuote;}},loadFulfillment:async()=>({test:true,sellerId:S,listingUpdatedAt:UPDATED,from:address,package:{length:10,width:8,height:2,weight:1},itemTaxCode:'txcd_30011000',buyerFeeTaxCode:'txcd_30011000'})});
- const q=await service.quote({order:{id:O,buyer_id:B,seller_id:S,listing_id:L,listing_updated_at:UPDATED,item_cents:2500,buyer_fee_cents:195,fee_policy_version:V3},to:address});
+ const q=await service.quote({order:{id:O,buyer_id:B,seller_id:S,listing_id:L,listing_updated_at:UPDATED,item_cents:2500,buyer_fee_cents:225,fee_policy_version:V3},to:address});
  assert.equal(q.feePolicyVersion,V3);assert.equal(captured.feePolicyVersion,V3);assert.equal(buildTestCheckout(q,NOW).buyerFeeCents,225);
+});
+test('a mismatched saved fee stops new quotes and checkout retries before provider calls',async()=>{
+ const base={id:O,buyer_id:B,seller_id:S,listing_id:L,listing_updated_at:UPDATED,item_cents:2500};
+ const calls=[];
+ const unexpected=async()=>{calls.push('unexpected');throw Error('unexpected checkout operation');};
+ const quotes=createTestQuoteService({shipping:{quote:unexpected},tax:{quote:unexpected},loadFulfillment:unexpected});
+ for(const [version,cents] of [[V3,195],[V3,175],[V3,null],[V3,'225'],[V3,undefined],[V2,225],[V1,175],[undefined,225]]){
+  const order={...base,fee_policy_version:version,buyer_fee_cents:cents};
+  const checkout=createTestCheckoutService({
+   repository:{reserve:async()=>order,checkoutAttempt:unexpected,dispatchCheckout:unexpected},
+   quotes:{quote:unexpected},stripe:{createCheckout:unexpected,retrieveCheckout:unexpected}
+  });
+  await assert.rejects(quotes.quote({order,to:address}),/Saved buyer fee does not match reservation/);
+  await assert.rejects(checkout.start({orderId:O,listingId:L,to:address}),/Saved buyer fee does not match reservation/);
+ }
+ assert.deepEqual(calls,[]);
+ // Historical input with no fee field or policy still computes the original 4%.
+ const legacy=createTestQuoteService({clock:()=>NOW,
+  loadFulfillment:async()=>({test:true,sellerId:S,listingUpdatedAt:UPDATED,from:address}),
+  shipping:{quote:async()=>({test:true,rates:[{test:true,id:'a'.repeat(32),currency:'USD',amountCents:500}]})},
+  tax:{quote:async()=>input(V1).taxQuote}
+ });
+ const old=await legacy.quote({order:base,to:address});
+ assert.equal(buildTestCheckout(old,NOW).buyerFeeCents,100);
 });
 test('seller-cost disclosure binds the saved fee and consent cannot cross policy versions',()=>{
  const make=version=>({...buildTestCheckout(input(version),NOW),settlementPeriod:'2026-11',payoutBatchId:P});
