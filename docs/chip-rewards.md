@@ -2,12 +2,27 @@
 
 The browsing release shows a practice experience. Keep account rewards and checkout disabled. Practice points have no cash value or conversion to tokens. Listing bonuses, orders, sales and ranking boosts are examples. The separate test below uses only two disposable recipients.
 
+## Explore the dashboard
+
+Open the protected deployment at `/rewards`. The Buyer and Seller buttons switch between two fictional customers. Neither view uses a signed-in customer’s details. Balances and history are derived from the same practice events.
+
+| Sample customer | Available Chip points | Pending Chip points | Earlier Devnet credit |
+| --- | ---: | ---: | ---: |
+| Buyer | 320 from a $64 purchase | 180 for a $36 bag | 50 test $RUNIT |
+| Seller | 500 for a first photo listing | 250 for a first eligible sale | 50 test $RUNIT |
+
+- Select **View pending** and expand the bag transaction for the reason. In **Try it out**, use **Clear hold** to model the end of its return window. The buyer now has 500 points and the seller has 750 if the bag was the first completed sale. **Cancel order** during the hold awards nothing. These controls model eligibility locally and cannot verify a real delivery.
+- Use **Refund bag** after release, or try a boost first. A boost can spend only available points. Reversals can make a balance negative. A second verified sale never doubles the first-sale bonus. The bonus remains until the last qualifying sale reverses.
+- Each transaction expands to show the event and calculation or receipt. Use the **Chip points**, **$RUNIT** and **Pending** filters to review the same history. Test tokens and points are tracked independently. The token total sums verified test receipts for the sample profile, with no wallet read or exchange rate. A confirmed pending status is excluded from that total through connection interruptions.
+- The opening 50 per profile comes from the separate December 18 QA receipt linked below. The hosted order can add 50 per profile once. Both receipts refer to the same two test recipients and mint, with different signatures. Simulations never increase this total.
+- **Reset points** or leaving the page restores both practice ledgers. No customer data is stored. Resetting or returning before a queued order submits clears that queue. An already submitted or finalized transfer remains independent of local practice changes.
+
 ## Try the connected preview
 
 1. Open the protected preview for the `chip-rewards-practice-and-reversals` branch and go to `/rewards`. Use the deployment URL. Confirm the Solana Devnet message appears below the sneaker example.
-2. Choose **+250 pts** for **Buy $50 sneakers**. This models a completed purchase with delivery and the return hold already cleared. The +250 points are local to the exercise. The preview sends one pre-authorized transaction with 50 test RUNIT for each of the fixed buyer and seller. These are independent outcomes.
+2. In the **Buyer** view, choose **+250 pts** for **Buy $50 sneakers**. This models a completed purchase with delivery and the return hold already cleared. The +250 points are local to the exercise. The preview sends one pre-authorized transaction with 50 test RUNIT for each of the fixed buyer and seller. These are independent outcomes.
 3. Wait for confirmation. The Explorer link appears only after both transfers have finalized and all three ledger changes match. If confirmation is delayed, use **Check again**. The link opens Solana Devnet.
-4. All testers share one fictional order, `sneakers-01`. When it is already confirmed, the receipt is shown instead of sending again. Resetting the page, returning the sneakers, or changing accounts only affects the local points exercise. A practice return cannot reverse a finalized transfer. Other listings, real purchases, payment events and the bag example cannot initiate this transfer.
+4. All testers share one fictional order, `sneakers-01`. When it is already confirmed, the receipt is shown instead of sending again. Resetting the page or returning the sneakers only changes the local points exercise. Switching views leaves both accounts intact. A practice return cannot reverse a finalized transfer. Other listings, real purchases, payment events and the bag example cannot initiate this transfer.
 
 ## How the test stays isolated
 
@@ -19,7 +34,8 @@ The browsing release shows a practice experience. Keep account rewards and check
 
 ## Try the ledger offline
 
-- From the repository root, run `node --test tests/*.test.cjs` for browsing and checkout regression coverage.
+- From the repository root, run `node --test tests/*.test.cjs` for dashboard logic, browsing and checkout regression coverage.
+- With `jsdom` 26.1.0 available as a development dependency, run `node --test scripts/test-chip-dashboard.cjs`. The browser tests intercept every request. They check both profiles, holds, pending credits, retries, returns, resets and transaction filters without submitting a transaction.
 - Make `@electric-sql/pglite` available as a temporary development dependency, then run `node --test scripts/test-chip-rewards.cjs`. Tested with version 0.6.3. The script creates an in-memory PostgreSQL database with fictional users and listings, loads both Chip migrations and closes it after the tests. It never connects to the live database.
 - The cases cover login permissions, valid and invalid listings, boost expiry, delivery eligibility, conflicting retries, buyer-only resale details, reversals arriving in either order and insufficient balances.
 
