@@ -1,4 +1,50 @@
 /* Points and validated order snapshots only. No wallet or payment actions. */
+function fillChipDraft(piece, input) {
+  for (const [field,key] of Object.entries({name:'title',brand:'brand',size:'size',category:'category'})) {
+    input(field).value = piece[key];
+  }
+}
+
+// Practice uses its own dialog. No listing form, account, storage or network writes.
+document.addEventListener('DOMContentLoaded', () => {
+  const card = document.querySelector('#chip-rewards .chip-cards article:last-child');
+  if (!card) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'chip-try';
+  button.className = 'chip-cta';
+  button.textContent = 'Try RUN IT AGAIN';
+  card.querySelector('a').replaceWith(button);
+  card.insertAdjacentHTML('afterend', ` <dialog id="chip-practice" aria-labelledby="chip-practice-title">
+ <form method="dialog">
+ <p class="eyebrow">PRACTICE ONLY · NO ACCOUNT NEEDED</p>
+ <h2 id="chip-practice-title">RUN IT AGAIN.</h2>
+ <div id="chip-example"><div class="chip-shoe" aria-hidden="true"></div><div><strong>Vintage court sneakers</strong><p>Example purchase · Size 10</p></div></div>
+ <p>Chip filled in the basics. Try adding a price and today’s condition. Nothing here will be saved or published.</p>
+ <div class="chip-fields">
+ <label>Title<input name="name" readonly></label><label>Brand<input name="brand" readonly></label>
+ <label>Category<input name="category" readonly></label><label>Size<input name="size" readonly></label>
+ <label>Your price ($)<input name="price" type="number" min="1" max="100000" step=".01" placeholder="Enter price"></label>
+ <label>Condition<select name="condition"><option value="">Choose condition</option><option>New with tags</option><option>Like new</option><option>Good</option><option>Fair</option></select></label>
+ </div>
+ <button class="chip-cta" formnovalidate>Close practice draft</button>
+ </form>
+ </dialog>
+`);
+  const practice = document.getElementById('chip-practice');
+  const start = document.getElementById('chip-try');
+  const form = practice.querySelector('form');
+  start.disabled = false;
+  start.onclick = () => {
+    form.reset();
+    fillChipDraft({title:'Vintage court sneakers',brand:'Rack Relic',size:'10',category:'Sneakers'},
+      field=>form.elements.namedItem(field));
+    practice.showModal();
+  };
+  practice.addEventListener('close',()=>form.reset());
+  window.addEventListener('rack-route-changed',()=>{ if(practice.open) practice.close(); });
+});
+
 window.RackChip = {
   connect(client) {
     const $ = id => document.getElementById(id);
@@ -18,7 +64,7 @@ window.RackChip = {
       $('chip-private').hidden = true;
       for (const id of ['chip-purchases','chip-history','chip-boost','chip-actions']) $(id).replaceChildren();
       total.textContent = 'Meet Chip.';
-      intro.textContent = 'Earn perks for giving clothes a second life.';
+      intro.textContent = 'Preview our rewards pilot. Try a practice resale below.';
     }
     function row(id, label, action) {
       const item = node('div','');
@@ -31,9 +77,7 @@ window.RackChip = {
       window.RackNavigation.navigate('/sell/new');
       if (location.pathname !== '/sell/new' || !$('listing-form').isConnected || member !== owner) return;
       // A fresh private draft. Never reuse another seller's photos, description or listing ID.
-      for (const [field,key] of Object.entries({name:'title',brand:'brand',size:'size',category:'category'})) {
-        $('listing-'+field).value = piece[key];
-      }
+      fillChipDraft(piece,field=>$('listing-'+field));
       $('listing-name').dispatchEvent(new Event('input',{bubbles:true}));
       $('page-title').textContent = 'RUN IT AGAIN.';
       $('page-description').textContent = 'Check the details, take fresh photos and add the current condition, price and description. Save privately before publishing.';
@@ -93,6 +137,10 @@ window.RackChip = {
       try {
         const {data,error} = await client.rpc('chip_account',{action,target});
         if (ticket !== sequence || !active() || member !== owner) return;
+        if (error?.code === 'PGRST202' || error?.code === '42883') {
+          intro.textContent = 'The points pilot hasn’t opened yet. Try a practice resale below.';
+          return;
+        }
         if (error || !data || data.member !== owner) throw Error();
         show(data,ticket,owner);
         if (action==='boost' && repaint) refreshBoosts(repaint);
