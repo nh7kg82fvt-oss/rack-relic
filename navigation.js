@@ -33,8 +33,24 @@ function parse(path){let u;try{u=new URL(path,location.origin)}catch{return {kin
 function setFilters(value){$('q').value=value.q;$('category').value=value.category;$('sort').value=value.sort;for(const [key,id] of [['brand','filter-brand'],['size','filter-size'],['condition','filter-condition'],['min','filter-min-price'],['max','filter-max-price']])$(id).value=value[key];onlySaved=false;update();document.dispatchEvent(new Event('catalog-change'))}
 function visible(node){if(node)node.hidden=false}
 function select(selector){for(const n of main.querySelectorAll(':scope > '+selector))visible(n)}
+// Only the two public sitemap routes served by this shared HTML shell have canonical URLs.
+function updatePreviewCanonical(){
+ const path=location.pathname.replace(/\/+$/,'')||'/';
+ const link=document.head.querySelector('link[data-preview-canonical]');
+ if(path!=='/'&&path!=='/category/sunglasses'){
+  if(link)link.remove();
+  return;
+ }
+ if(!link&&document.head.querySelector('link[rel="canonical"]'))return;
+ const tag=link||document.createElement('link');
+ tag.rel='canonical';
+ tag.setAttribute('data-preview-canonical','');
+ tag.href='https://www.rackrelic.com'+path;
+ if(!link)document.head.appendChild(tag);
+}
 function render(options={}){let next=parse(location.href);if(next.kind==='draft'&&!next.account&&next.id&&!drafts.some(d=>d.id===next.id))next={kind:'missing',title:'Draft not found on this device'};if(current?.kind==='draft'){draftNodes.forEach(n=>listingDialog.append(n));resetPhotoRead();draftDirty=false}if(current?.kind==='listing'||current?.kind==='demo'){dialog.append(detail);detail.replaceChildren();delete detail.dataset.reportOwner;delete detail.dataset.photoPath;delete detail.dataset.galleryActive;document.documentElement.dataset.routeDetail='false'}if(dialog.open)dialog.close();current=next;
  for(const node of main.children)node.hidden=true;head.hidden=next.kind==='home';$('page-title').textContent=next.title;$('page-crumb').textContent=next.title;$('page-description').textContent=next.kind==='catalog'?(next.title==='Sunglasses'?'Discover sunglasses for your next look. Illustrated examples are not for sale; checkout is not open yet.':'Discover matching pieces. Illustrated demo picks are labelled; community availability is checked when you open a listing.') : '';document.title=next.kind==='home'?'Rack Relic | Fashion Resale Marketplace Preview':next.title+' | Rack Relic';
+ if(document.head?.querySelector)updatePreviewCanonical();
  if(next.kind==='home'){if(community&&discovery)discovery.after(community);select('.hero');select('#discover-relics');select('.brand-discovery-heading');select('#brands');select('#community');setFilters(normalizeSearch({}))}
  else if(next.kind==='catalog'){if(community&&$('catalog'))main.insertBefore(community,$('catalog'));for(const selector of ['.filters','.more-filters','.saved-searches','#active-filters','#catalog-filter-error','#catalog','.notice','#products','#empty','#community'])select(selector);setFilters(next.filters);if(next.savedOnly){$('community').hidden=true;onlySaved=true;update()}}
  else if(next.kind==='draft'){visible(draftPage);draftNodes.forEach(n=>draftPage.append(n));if(next.account){openDraft();window.RackAccountDrafts?.open(next.id)}else{openDraft(next.id?drafts.find(d=>d.id===next.id):undefined);if(next.sunglasses)$('listing-category').value='Accessories'}draftDirty=false}
